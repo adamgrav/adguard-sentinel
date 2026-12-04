@@ -1975,7 +1975,7 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "sentinel-adguard"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1997,7 +1997,7 @@ dependencies = [
 
 [[package]]
 name = "sentinel-cli"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2024,7 +2024,7 @@ dependencies = [
 
 [[package]]
 name = "sentinel-core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "jiff 1.1.0",
  "schemars",
@@ -2039,7 +2039,7 @@ dependencies = [
 
 [[package]]
 name = "sentinel-store"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "jiff 1.1.0",
  "rusqlite",

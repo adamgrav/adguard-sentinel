@@ -5,12 +5,24 @@ Notable changes to AdGuard Sentinel. The format follows
 
 ## Unreleased
 
+## 0.6.0 — 2026-12-04
+
+### Upgrade
+
+- Upgrade all monitored AdGuard Home resolvers to 1.x, remove any old 0.107-only
+  `adguard_version_requirement` from `[observation]`, then upgrade Sentinel.
+  Stable 1.x minor and patch releases are accepted by default. Sentinel rejects
+  0.x even with a custom version range.
+- Existing SQLite v3 databases open without migration.
+
 ### Changed
 
-- Require AdGuard Home 1.x for supported observations. Upgrade 0.107 resolvers
-  before switching Sentinel, then remove any old 0.107-only version requirement.
-  Stable 1.x minor and patch updates are accepted by default. See
-  [SUPPORT](docs/SUPPORT.md#adguard-home).
+- Sentinel requires an explicit upstream mode and ignores resolver comment lines
+  when comparing upstreams. Configuration validation rejects unknown policy modes
+  and comment strings in the declared upstream list.
+- Verified all six read-only requests against AdGuard Home 1.0.0 and 1.0.1.
+  In 1.0.0, a resolver with no blocklists can return `filters: null`, which
+  makes the observation incomplete. See [SUPPORT](docs/SUPPORT.md#adguard-home).
 
 ### Security
 
