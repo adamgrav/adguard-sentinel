@@ -24,9 +24,10 @@ pub struct AggregateEvaluation {
 pub fn local_time_bucket(timestamp: Timestamp, time_zone: &str) -> Result<(u8, i32), String> {
     let database = TimeZoneDatabase::bundled();
     let time_zone = database.get(time_zone).map_err(|error| error.to_string())?;
-    let zoned = timestamp.to_zoned(time_zone);
-    let hour = u8::try_from(zoned.hour()).map_err(|_| "local hour is out of range".to_owned())?;
-    Ok((hour, zoned.offset().seconds() / 60))
+    let offset = time_zone.to_offset(timestamp);
+    let local = offset.to_datetime(timestamp);
+    let hour = u8::try_from(local.hour()).map_err(|_| "local hour is out of range".to_owned())?;
+    Ok((hour, offset.seconds() / 60))
 }
 
 /// Longest gap between two samples that still counts as one measurement

@@ -76,11 +76,22 @@ pub struct NotificationAttempt {
 }
 
 #[derive(Debug)]
+struct WriterLock(fs::File);
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        // A concurrent fork may keep the file description alive until exec.
+        // Release ownership now even if that duplicate has not closed yet.
+        let _ = self.0.unlock();
+    }
+}
+
+#[derive(Debug)]
 pub struct StateStore {
     pub(crate) connection: Connection,
     path: PathBuf,
     // Declared after the connection so SQLite closes before ownership is released.
-    _ownership: Option<fs::File>,
+    _ownership: Option<WriterLock>,
 }
 
 pub fn canonical_state_schema(version: u32) -> Result<String, StoreError> {
@@ -1928,7 +1939,7 @@ fn canonical_timestamp(value: &str) -> Result<String, StoreError> {
     Ok(canonical)
 }
 
-fn acquire_ownership(path: &Path) -> Result<fs::File, StoreError> {
+fn acquire_ownership(path: &Path) -> Result<WriterLock, StoreError> {
     let mut options = fs::OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -1954,7 +1965,7 @@ fn acquire_ownership(path: &Path) -> Result<fs::File, StoreError> {
     // It must remain in place: unlinking a held lock would permit a second inode.
     let file = options.open(PathBuf::from(lock_path))?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(WriterLock(file)),
         Err(fs::TryLockError::WouldBlock) => Err(StoreError::AlreadyInUse(path.to_path_buf())),
         Err(fs::TryLockError::Error(error)) => Err(StoreError::Io(error)),
     }

@@ -593,7 +593,8 @@ def main():
     name = "sentinel-test-" + uuid.uuid4().hex[:10]
     run = None
     try:
-        with tempfile.TemporaryDirectory(prefix=name + "-", dir="/run" if args.systemd else None) as tmp:
+        # The dynamic user executes the staged binary. /run may be mounted noexec.
+        with tempfile.TemporaryDirectory(prefix=name + "-", dir="/opt" if args.systemd else None) as tmp:
             try:
                 if args.systemd:
                     # Assign before setup so a failed assertion still cleans runtime units/state.

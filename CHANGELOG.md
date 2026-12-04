@@ -5,6 +5,15 @@ Notable changes to AdGuard Sentinel. The format follows
 
 ## Unreleased
 
+### Security
+
+- Update `url` to 2.5.9 for RUSTSEC-2026-0592.
+
+### Fixed
+
+- Release the state writer lock when SQLite closes, even if a child process
+  still holds a duplicate file descriptor. The next check can start immediately.
+
 ## 0.5.1 — 2026-10-30
 
 ### Security
