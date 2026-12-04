@@ -7,6 +7,7 @@
       url = "github:oxalica/rust-overlay";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    crane.url = "github:ipetkov/crane";
   };
 
   outputs =
@@ -14,6 +15,7 @@
       self,
       nixpkgs,
       rust-overlay,
+      crane,
     }:
     let
       supportedSystems = [
@@ -22,83 +24,123 @@
         "x86_64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
-    in
-    {
-      packages = forAllSystems (
+
+      perSystem =
         system:
         let
           pkgs = import nixpkgs {
             inherit system;
             overlays = [ rust-overlay.overlays.default ];
           };
+          inherit (pkgs) lib;
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          rustPlatform = pkgs.makeRustPlatform {
-            cargo = rustToolchain;
-            rustc = rustToolchain;
+          craneLib = (crane.mkLib pkgs).overrideToolchain (
+            p: p.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml
+          );
+
+          # Only inputs to the build and its tests, so documentation changes
+          # reuse earlier results.
+          src = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              (craneLib.fileset.commonCargoSources ./.)
+              ./deploy
+              ./schemas
+              ./testdata/api
+            ];
           };
-          cleanSource = pkgs.lib.cleanSourceWith {
-            src = ./.;
-            filter =
-              path: type:
-              let
-                name = baseNameOf path;
-              in
-              !builtins.elem name [
-                ".direnv"
-                ".git"
-                "target"
-              ]
-              && !(type == "regular" && pkgs.lib.hasSuffix ".sqlite" name);
-          };
-        in
-        {
-          default = rustPlatform.buildRustPackage {
+          commonArgs = {
+            inherit src;
             pname = "adguard-sentinel";
             version = "0.6.0";
-            src = cleanSource;
-            cargoLock.lockFile = ./Cargo.lock;
-            doCheck = true;
-            # The release profile's LTO and single codegen unit make test
-            # binaries about three times slower to compile than in debug.
-            checkType = "debug";
-            postInstall = ''
-              install -Dm644 deploy/systemd/adguard-sentinel.service \
-                $out/share/adguard-sentinel/systemd/adguard-sentinel.service
-              install -Dm644 deploy/systemd/adguard-sentinel.timer \
-                $out/share/adguard-sentinel/systemd/adguard-sentinel.timer
-            '';
-            meta = {
-              description = "Read-only operational and policy monitoring for AdGuard Home";
-              license = with pkgs.lib.licenses; [
-                asl20
-                mit
-              ];
-              mainProgram = "adguard-sentinel";
-              platforms = [
-                "aarch64-darwin"
-                "aarch64-linux"
-                "x86_64-linux"
-              ];
-            };
+            strictDeps = true;
           };
-        }
-      );
-
-      checks = forAllSystems (system: {
-        package = self.packages.${system}.default;
-      });
-
-      devShells = forAllSystems (
-        system:
-        let
-          pkgs = import nixpkgs {
-            inherit system;
-            overlays = [ rust-overlay.overlays.default ];
+          # Dependencies build separately so their store paths change only
+          # with the lockfiles and can be restored from the CI cache.
+          releaseDependencies = craneLib.buildDepsOnly (commonArgs // { doCheck = false; });
+          devArgs = commonArgs // {
+            CARGO_PROFILE = "dev";
+            cargoExtraArgs = "--locked --all-features";
           };
-          rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          devDependencies = craneLib.buildDepsOnly devArgs;
+
+          package = craneLib.buildPackage (
+            commonArgs
+            // {
+              cargoArtifacts = releaseDependencies;
+              # Tests run in the dev profile as the `tests` check.
+              doCheck = false;
+              # Embed the dependency list for `cargo audit bin`, as nixpkgs'
+              # Rust builder does.
+              nativeBuildInputs = [ pkgs.cargo-auditable ];
+              cargoBuildCommand = "cargo auditable build --profile release";
+              postInstall = ''
+                install -Dm644 deploy/systemd/adguard-sentinel.service \
+                  $out/share/adguard-sentinel/systemd/adguard-sentinel.service
+                install -Dm644 deploy/systemd/adguard-sentinel.timer \
+                  $out/share/adguard-sentinel/systemd/adguard-sentinel.timer
+              '';
+              meta = {
+                description = "Read-only operational and policy monitoring for AdGuard Home";
+                license = with lib.licenses; [
+                  asl20
+                  mit
+                ];
+                mainProgram = "adguard-sentinel";
+                platforms = supportedSystems;
+              };
+            }
+          );
         in
         {
-          default = pkgs.mkShell {
+          inherit package;
+
+          # The commit-only checks of `just gate`, except the documentation
+          # check, which needs a Git checkout.
+          checks = {
+            inherit package;
+            tests = craneLib.cargoTest (
+              devArgs
+              // {
+                cargoArtifacts = devDependencies;
+                cargoTestExtraArgs = "--workspace";
+              }
+            );
+            clippy = craneLib.cargoClippy (
+              devArgs
+              // {
+                cargoArtifacts = devDependencies;
+                cargoClippyExtraArgs = "--workspace --all-targets -- -D warnings";
+              }
+            );
+            rustfmt = craneLib.cargoFmt (commonArgs // { cargoExtraArgs = "--all"; });
+            nixfmt = pkgs.runCommand "nixfmt-check" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
+              nixfmt --check ${./flake.nix}
+              touch $out
+            '';
+            dependency-policy = craneLib.cargoDeny (
+              commonArgs
+              // {
+                cargoDenyChecks = "bans licenses sources";
+              }
+            );
+            schemas =
+              let
+                schemaSource = lib.fileset.toSource {
+                  root = ./.;
+                  fileset = lib.fileset.unions [
+                    ./schemas
+                    ./tools/check-schemas.sh
+                  ];
+                };
+              in
+              pkgs.runCommand "schema-check" { } ''
+                bash ${schemaSource}/tools/check-schemas.sh ${lib.getExe package}
+                touch $out
+              '';
+          };
+
+          devShell = pkgs.mkShell {
             packages = [
               pkgs.cargo-deny
               pkgs.git
@@ -108,15 +150,14 @@
               rustToolchain
             ];
           };
-        }
-      );
+        };
+      bySystem = forAllSystems perSystem;
+    in
+    {
+      packages = builtins.mapAttrs (_: outputs: { default = outputs.package; }) bySystem;
+      checks = builtins.mapAttrs (_: outputs: outputs.checks) bySystem;
+      devShells = builtins.mapAttrs (_: outputs: { default = outputs.devShell; }) bySystem;
 
-      formatter = forAllSystems (
-        system:
-        let
-          pkgs = import nixpkgs { inherit system; };
-        in
-        pkgs.nixfmt
-      );
+      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
 }
