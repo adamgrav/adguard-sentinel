@@ -15,6 +15,7 @@ const MAX_CONFIG_BYTES: u64 = 1_048_576;
 const MAX_TARGETS: usize = 64;
 const MAX_RESPONSE_BYTES: u64 = 16 * 1_048_576;
 const SUPPORTED_ADGUARD_REQUIREMENT: &str = ">=1.0.0,<2.0.0";
+pub const ADGUARD_UPSTREAM_MODES: &[&str] = &["load_balance", "parallel", "fastest_addr"];
 const DEFAULT_CONDITION_PROFILE_ID: &str = "current";
 
 #[derive(Debug, Error)]
@@ -481,11 +482,19 @@ fn validate_policies(policies: &BTreeMap<String, PolicyConfig>, errors: &mut Vec
         if policy
             .upstream_mode
             .as_deref()
-            .is_some_and(|mode| mode.trim().is_empty())
+            .is_some_and(|mode| !ADGUARD_UPSTREAM_MODES.contains(&mode))
         {
-            errors.push(format!("policy {id:?} upstream_mode must not be empty"));
+            errors.push(format!(
+                "policy {id:?} upstream_mode must be one of {}",
+                ADGUARD_UPSTREAM_MODES.join(", ")
+            ));
         }
         if let Some(upstream_dns) = &policy.upstream_dns {
+            if upstream_dns.iter().any(|entry| entry.starts_with('#')) {
+                errors.push(format!(
+                    "policy {id:?} upstream_dns must omit resolver comments"
+                ));
+            }
             let upstreams: BTreeSet<_> = upstream_dns.iter().collect();
             if upstream_dns.is_empty()
                 || upstreams.len() != upstream_dns.len()
@@ -825,6 +834,24 @@ mod tests {
                 .to_string()
                 .contains("target \"resolver-a\" password_file is required when auth is basic")
         );
+    }
+
+    #[test]
+    fn rejects_upstream_policy_that_cannot_match_an_observation() {
+        let mut config: Config =
+            toml::from_str(include_str!("../../../config.example.toml")).expect("config");
+        let policy = config.policies.get_mut("home").expect("policy");
+        policy.upstream_mode = Some("load_balanced".to_owned());
+        policy.upstream_dns = Some(vec![
+            "# comment".to_owned(),
+            "tls://resolver.invalid".to_owned(),
+        ]);
+        let error = config
+            .validate(false)
+            .expect_err("invalid upstream policy")
+            .to_string();
+        assert!(error.contains("upstream_mode must be one of"));
+        assert!(error.contains("upstream_dns must omit resolver comments"));
     }
 
     #[test]

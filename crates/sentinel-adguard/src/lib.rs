@@ -9,7 +9,9 @@ use reqwest::header::{ACCEPT, ACCEPT_ENCODING, USER_AGENT};
 use reqwest::{Client, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use semver::{Version, VersionReq};
-use sentinel_core::config::{PolicyConfig, normalize_dns_name, normalize_rewrite_answer};
+use sentinel_core::config::{
+    ADGUARD_UPSTREAM_MODES, PolicyConfig, normalize_dns_name, normalize_rewrite_answer,
+};
 use sentinel_core::{
     DnsObservation, FilterObservation, OperationalObservation, RewriteObservation, TargetAuth,
     TargetConfig, TargetReport, TargetStatus, UpstreamObservation,
@@ -217,11 +219,10 @@ impl AdGuardReadClient for ReqwestAdGuardClient {
         now_unix_seconds: i64,
     ) -> Result<TargetReport, AdGuardError> {
         let status: StatusResponse = self.get_json(target, Endpoint::Status, password).await?;
-        let version = Version::parse(status.version.trim_start_matches('v')).map_err(|_| {
-            AdGuardError::InvalidResponse {
-                endpoint: Endpoint::Status.label(),
-                detail: "version is not semantic-version data".to_owned(),
-            }
+        let version = status.version.strip_prefix('v').unwrap_or(&status.version);
+        let version = Version::parse(version).map_err(|_| AdGuardError::InvalidResponse {
+            endpoint: Endpoint::Status.label(),
+            detail: "version is not semantic-version data".to_owned(),
         })?;
         if version.major == 0 {
             return Err(AdGuardError::UnsupportedVersion {
@@ -487,10 +488,7 @@ fn normalize_upstreams(
 }
 
 fn normalize_dns(mut dns: DnsResponse) -> Result<DnsObservation, AdGuardError> {
-    if !matches!(
-        dns.upstream_mode.as_str(),
-        "load_balance" | "parallel" | "fastest_addr"
-    ) {
+    if !ADGUARD_UPSTREAM_MODES.contains(&dns.upstream_mode.as_str()) {
         return Err(AdGuardError::InvalidResponse {
             endpoint: Endpoint::DnsInfo.label(),
             detail: "expected load_balance, parallel, or fastest_addr".to_owned(),
@@ -1094,6 +1092,26 @@ mod tests {
                 endpoint: "GET /control/status",
                 ..
             }
+        ));
+    }
+
+    #[tokio::test]
+    async fn rejects_a_repeated_version_prefix() {
+        let server = MockServer::start_async().await;
+        let _mocks = serve(
+            &server,
+            &replacing(
+                STATUS_PATH,
+                r#"{"version":"vv1.0.0","running":true,"protection_enabled":true}"#,
+            ),
+        )
+        .await;
+        assert!(matches!(
+            observe(&server).await,
+            Err(AdGuardError::InvalidResponse {
+                endpoint: "GET /control/status",
+                ..
+            })
         ));
     }
 

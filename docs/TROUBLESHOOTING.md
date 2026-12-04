@@ -62,7 +62,7 @@ Use `check --format json` or `report --format json` and inspect
 | `unavailable` | Connection failure, timeout, redirect, or non-success HTTP status | Resolver reachability, proxy routing, and request timeout; redirects are not followed |
 | `authentication_rejected` | HTTP 401 or 403 | Basic credentials, or the access policy for no-auth mode |
 | `authentication_cooldown` | Requests paused after a rejection | Recorded retry time and the configured cooldown |
-| `unsupported_version` | Version outside the configured requirement | The version range in [SUPPORT](SUPPORT.md#adguard-home) |
+| `unsupported_version` | AdGuard Home 0.x or a version outside the configured range | The version range in [SUPPORT](SUPPORT.md#adguard-home) |
 | `invalid_response` | Required data failed strict validation | The specific field named in `error_detail` |
 | `response_too_large` | Body exceeded `max_response_bytes` | Response size and cause before increasing the limit |
 
@@ -185,8 +185,8 @@ Only declared policy creates conditions. Extra filters and undeclared rewrites
 are ignored. A condition's `id` identifies it; `kind` names the check and
 `reason` explains the current result.
 
-- `upstream_mode` / `drift`: AdGuard Home's empty-string load-balance alias is
-  normalized to `load_balance`; use that value in policy.
+- `upstream_mode` / `drift`: compare the resolver’s configured mode with the mode
+  declared in policy.
 - `required_rewrite` / `missing_or_disabled`: the exact normalized domain and
   answer pair is absent or has the wrong enabled state.
 - `required_rewrite` / `globally_disabled`: a required enabled entry cannot take
