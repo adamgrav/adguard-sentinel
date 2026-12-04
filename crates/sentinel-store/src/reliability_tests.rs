@@ -282,11 +282,11 @@ fn explicit_migration_preserves_a_private_v1_backup_and_quarantines_unsent_histo
                 0o600
             );
         }
-        assert!(
+        assert_eq!(
             store
                 .load_target_samples(0)
-                .expect("ambiguous v1 saturation excluded from rate samples")
-                .is_empty()
+                .expect("ambiguous v1 saturation excluded from rate samples"),
+            [] as [sentinel_core::TargetSample; 0]
         );
         assert_eq!(
             store
