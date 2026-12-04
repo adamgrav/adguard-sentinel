@@ -39,6 +39,7 @@ cargo test --locked --workspace --all-features
 | `just build` | Debug build of all targets and features |
 | `just schema-check` | Compare generated schemas with committed files |
 | `just supply-chain` | Check advisories, licenses, bans, and sources |
+| `just gate` | All checks except advisories, which CI runs daily and on lockfile changes |
 | `just check` | All checks above, without formatting files |
 
 Dependency fetching and the RustSec advisory refresh need network access.

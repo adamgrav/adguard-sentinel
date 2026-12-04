@@ -58,6 +58,9 @@
             src = cleanSource;
             cargoLock.lockFile = ./Cargo.lock;
             doCheck = true;
+            # The release profile's LTO and single codegen unit make test
+            # binaries about three times slower to compile than in debug.
+            checkType = "debug";
             postInstall = ''
               install -Dm644 deploy/systemd/adguard-sentinel.service \
                 $out/share/adguard-sentinel/systemd/adguard-sentinel.service

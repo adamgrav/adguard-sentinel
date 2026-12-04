@@ -11,8 +11,10 @@ on:
 permissions:
   contents: read
 
+# A new push supersedes a pull request's earlier run. Other runs are grouped by
+# commit, so every main commit keeps its own result.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -44,8 +46,11 @@ jobs:
       - name: Check flake outputs
         run: nix flake check
 
-      - name: Run aggregate development checks
-        run: nix develop -c just check
+      # These results do not depend on the architecture, so one runner suffices.
+      # RustSec advisories run in advisories.yml.
+      - name: Run development checks
+        if: matrix.system == 'x86_64-linux'
+        run: nix develop -c just gate
 
       - name: Accept the packaged service on disposable Linux
         run: |
@@ -71,16 +76,10 @@ jobs:
         run: |
           rustup show active-toolchain
           cargo --version
-          cargo clippy --version
-          cargo fmt --version
           cc --version
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Lint
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-
+      # Formatting and Clippy use the same pinned toolchain as the Nix job, which
+      # runs them.
       - name: Run unit, integration, and documentation tests
         run: cargo test --locked --workspace --all-features
 
