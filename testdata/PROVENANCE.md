@@ -2,11 +2,8 @@
 
 All API fixtures are synthetic. Every address is in an RFC 5737 documentation
 range and every service name is a reserved `.invalid` name. Their shapes were
-authored against the tagged AdGuard Home OpenAPI specifications for
-[v0.107.78](https://github.com/AdguardTeam/AdGuardHome/blob/v0.107.78/openapi/openapi.yaml)
-and [v1.0.0](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.0/openapi/openapi.yaml).
-They are not captured API output, so they
-contain no query-log records, real client identities, credentials, private
+authored against the [AdGuard Home v1.0.0 OpenAPI specification](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.0/openapi/openapi.yaml).
+They contain no query-log records, real client identities, credentials, private
 hostnames, or copied UI content.
 
 The one deliberate exception is the declared upstream set, which names well-known
@@ -30,7 +27,7 @@ of them produces no findings.
 | --- | --- |
 | `api/status.json` | Supported version, running, protection enabled |
 | `api/stats.json` | 5000 queries, 1250 blocked, three upstreams |
-| `api/dns-info.json` | Legacy `upstream_mode: ""`, as v0.107.78 reports load balancing |
+| `api/dns-info.json` | Explicit `load_balance` mode and an upstream comment excluded from policy comparisons |
 | `api/filtering-status.json` | One fresh required filter, one declared-disabled filter, one filter outside declared policy |
 | `api/rewrite-list.json` | One required rewrite plus unrelated entries needing normalization |
 | `api/rewrite-settings.json` | Global rewrite handling enabled |
@@ -43,9 +40,6 @@ forward-compatible patch releases.
 
 | File | Asserts |
 | --- | --- |
-| `api/status-v1.0.json` | The default version gate accepts a running 1.0.0 server |
-| `api/dns-info-v1.0.json` | An explicit mode is required and a comment does not enter the upstream set |
-| `api/dns-info-explicit-mode.json` | An explicit `load_balance` mode is preserved unchanged |
 | `api/dns-info-parallel-mode.json` | A declared mode other than the golden one, used to drive a resolution after an alert |
 
 ## Fail-closed set
@@ -60,7 +54,7 @@ healthy default.
 | `api/malformed-duplicate-top-client.json` | A repeated client identity is rejected |
 | `api/malformed-upstream-average-without-responses.json` | An upstream average without a positive response count is rejected |
 | `api/malformed-dns-info-missing-mode.json` | A missing required field is rejected |
-| `api/malformed-whitespace-upstream-mode.json` | Whitespace is not the legacy empty-string alias |
+| `api/malformed-whitespace-upstream-mode.json` | Whitespace is rejected as an invalid upstream mode |
 | `api/malformed-duplicate-rewrites.json` | Entries that collide after normalization are rejected |
 | `api/malformed-empty-rewrite-domain.json` | An empty rewrite domain is rejected |
 | `api/malformed-future-filter-update.json` | A required filter updated in the future is rejected |

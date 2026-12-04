@@ -22,7 +22,7 @@ does not authenticate them or contact a service.
 | Section | When omitted | When supplied |
 | --- | --- | --- |
 | `[state]` | Default path and 21-day retention | Both fields required |
-| `[observation]` | Operational defaults | Omit `adguard_version_requirement` to use the supported ranges. `allow_untested_adguard_version` defaults to false. Other fields are required |
+| `[observation]` | Operational defaults | Omit `adguard_version_requirement` to accept stable AdGuard Home 1.x releases. `allow_untested_adguard_version` defaults to false. Other fields are required |
 | `[condition_profiles]` | The default `current` profile | Replaces the profile map; each profile requires all thirteen fields |
 | `[notifications]` | Disabled | Requires `provider`; Pushover also requires its credential table |
 | `[behavioral_baseline]` | Disabled | All fields required |

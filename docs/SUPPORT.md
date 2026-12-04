@@ -19,27 +19,21 @@ the pinned Rust version is tested.
 
 ## AdGuard Home
 
-The default `adguard_version_requirement` accepts either supported release line.
+Sentinel monitors stable AdGuard Home 1.x releases by default
+(`>=1.0.0,<2.0.0`). Minor and patch upgrades need no configuration change.
+All six GETs and upstream policy checks passed against the official 1.0.0
+and 1.0.1 macOS ARM64 binaries on loopback with synthetic DNS traffic.
 
-| Range | Recorded evidence |
-| --- | --- |
-| `>=0.107.78,<0.108.0` | Maintainer live observations on 0.107.78 |
-| `>=1.0.0,<2.0.0` | All six GETs and upstream policy checks passed against the official 1.0.0 and 1.0.1 macOS ARM64 binaries on loopback with synthetic DNS traffic |
+Upgrade any 0.x resolvers before switching to this Sentinel version. Remove
+an old `adguard_version_requirement` from `[observation]` to use the default.
+A custom requirement needs `allow_untested_adguard_version = true`. Sentinel
+always rejects 0.x servers after the status request, including with an override.
 
-Omit `adguard_version_requirement` to follow the default, including in an explicit
-`[observation]` section. If upgrading from a configuration with the old 0.107-only
-range, remove that line once. To restrict every target to one release line, set
-the field to either range above. A different range requires
-`observation.allow_untested_adguard_version = true` and produces a warning.
-Sentinel checks the version before requesting statistics or policy data.
-Stable 1.x minor and patch upgrades are accepted automatically. Upstream permits
-breaking changes in minor releases. If a required API field changes incompatibly,
-Sentinel reports the observation as incomplete. [AdGuard Home 1.0 release notes](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.0)
-
-In 1.0, upstream comment lines beginning with `#` are excluded from the
-upstream set and the server must report an explicit mode. With no blocklists
-configured, 1.0.0 can return `filters: null`. Sentinel requires an array and
-reports that observation as incomplete.
+Upstream permits breaking changes in minor releases. Sentinel requires an
+explicit upstream mode and excludes comment lines beginning with `#` from
+the upstream set. An incompatible required field makes the observation
+incomplete. For example, 1.0.0 can return `filters: null` when no blocklists
+are configured, but Sentinel requires an array. [AdGuard Home 1.0 release notes](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.0)
 
 Both `auth = "none"` and `auth = "basic"` are supported. Omitting `auth` selects
 Basic for compatibility. No-auth sends no `Authorization` header; Basic reads

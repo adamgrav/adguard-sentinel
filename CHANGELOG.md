@@ -5,11 +5,12 @@ Notable changes to AdGuard Sentinel. The format follows
 
 ## Unreleased
 
-### Added
+### Changed
 
-- Accept stable AdGuard Home 1.x minor and patch releases alongside 0.107.78 and later 0.107 patches.
-  Remove an explicit 0.107-only `adguard_version_requirement` to follow the
-  default when upgrading resolvers. See [SUPPORT](docs/SUPPORT.md#adguard-home).
+- Require AdGuard Home 1.x for supported observations. Upgrade 0.107 resolvers
+  before switching Sentinel, then remove any old 0.107-only version requirement.
+  Stable 1.x minor and patch updates are accepted by default. See
+  [SUPPORT](docs/SUPPORT.md#adguard-home).
 
 ### Security
 

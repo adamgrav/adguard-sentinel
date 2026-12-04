@@ -1,4 +1,0 @@
-{
-  "upstream_mode": "load_balance",
-  "upstream_dns": ["# Primary resolver", "tls://resolver.invalid"]
-}
