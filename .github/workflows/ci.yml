@@ -43,11 +43,14 @@ jobs:
           install_url: https://releases.nixos.org/nix/nix-2.35.1/install
           set_as_trusted_user: false
 
-      # Restores the Nix store saved for these build inputs; after a miss, the
-      # post-job step saves one. A pull request's cache is visible only to it.
+      # Restores the Nix store saved for these build inputs. After a miss on
+      # main, the post-job step saves one for later pull requests; pull requests
+      # do not save, because each copy is large and visible only to its own
+      # pull request.
       - name: Restore the Nix store
         uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
         with:
+          save: ${{ github.ref == 'refs/heads/main' }}
           primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock', 'rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml') }}
 
       # Lint, formatting, dependency policy, and schemas do not depend on the
