@@ -22,7 +22,7 @@ does not authenticate them or contact a service.
 | Section | When omitted | When supplied |
 | --- | --- | --- |
 | `[state]` | Default path and 21-day retention | Both fields required |
-| `[observation]` | Operational defaults | All fields required except `allow_untested_adguard_version`, which defaults to false |
+| `[observation]` | Operational defaults | Omit `adguard_version_requirement` to use the supported ranges. `allow_untested_adguard_version` defaults to false. Other fields are required |
 | `[condition_profiles]` | The default `current` profile | Replaces the profile map; each profile requires all thirteen fields |
 | `[notifications]` | Disabled | Requires `provider`; Pushover also requires its credential table |
 | `[behavioral_baseline]` | Disabled | All fields required |
@@ -35,8 +35,7 @@ and `password_file`; explicit `auth = "none"` requires both to be absent. Policy
 selection is optional.
 
 Defaults generally apply to whole tables, not their fields. For example,
-`[state]` with only `path` fails because `retention_days` is missing. The
-observation flag and optional policy fields above are exceptions. A concurrency
+`[state]` with only `path` fails because `retention_days` is missing. A concurrency
 cap of two is valid for one target; it is not a minimum target count.
 
 [config.minimal.toml](../config.minimal.toml) is the smallest example.

@@ -7,9 +7,9 @@ Notable changes to AdGuard Sentinel. The format follows
 
 ### Added
 
-- Support AdGuard Home 1.0.x alongside 0.107.78 and later 0.107 patches.
-  Configurations pinned to the old range must opt into the new range before
-  upgrading a resolver. See [SUPPORT](docs/SUPPORT.md#adguard-home).
+- Accept stable AdGuard Home 1.x minor and patch releases alongside 0.107.78 and later 0.107 patches.
+  Remove an explicit 0.107-only `adguard_version_requirement` to follow the
+  default when upgrading resolvers. See [SUPPORT](docs/SUPPORT.md#adguard-home).
 
 ### Security
 

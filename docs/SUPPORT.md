@@ -24,15 +24,17 @@ The default `adguard_version_requirement` accepts either supported release line.
 | Range | Recorded evidence |
 | --- | --- |
 | `>=0.107.78,<0.108.0` | Maintainer live observations on 0.107.78 |
-| `>=1.0.0,<1.1.0` | All six GETs and upstream policy checks passed against the official 1.0.0 and 1.0.1 macOS ARM64 binaries on loopback with synthetic DNS traffic |
+| `>=1.0.0,<2.0.0` | All six GETs and upstream policy checks passed against the official 1.0.0 and 1.0.1 macOS ARM64 binaries on loopback with synthetic DNS traffic |
 
-An explicit range continues to restrict every target. For a rolling upgrade
-from 0.107, set `adguard_version_requirement = ">=0.107.78,<0.108.0 || >=1.0.0,<1.1.0"`.
-Either range also works alone. A different range requires
+Omit `adguard_version_requirement` to follow the default, including in an explicit
+`[observation]` section. If upgrading from a configuration with the old 0.107-only
+range, remove that line once. To restrict every target to one release line, set
+the field to either range above. A different range requires
 `observation.allow_untested_adguard_version = true` and produces a warning.
 Sentinel checks the version before requesting statistics or policy data.
-Future minor releases need separate qualification because upstream permits
-breaking changes in minor releases. [AdGuard Home 1.0 release notes](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.0)
+Stable 1.x minor and patch upgrades are accepted automatically. Upstream permits
+breaking changes in minor releases. If a required API field changes incompatibly,
+Sentinel reports the observation as incomplete. [AdGuard Home 1.0 release notes](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.0)
 
 In 1.0, upstream comment lines beginning with `#` are excluded from the
 upstream set and the server must report an explicit mode. With no blocklists

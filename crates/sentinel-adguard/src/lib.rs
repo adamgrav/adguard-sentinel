@@ -871,21 +871,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn observes_one_zero_with_explicit_mode_and_upstream_comments() {
-        let server = MockServer::start_async().await;
-        let bodies = bodies_with_status_and_dns(
-            include_str!("../../../testdata/api/status-v1.0.json"),
-            include_str!("../../../testdata/api/dns-info-v1.0.json"),
-        );
-        let mocks = serve(&server, &bodies).await;
-        let report = observe(&server).await.expect("1.0 observation");
-        assert!(report.complete);
-        assert_eq!(report.server_version.as_deref(), Some("1.0.0"));
-        let dns = report.dns.expect("DNS settings");
-        assert_eq!(dns.upstream_mode, "load_balance");
-        assert_eq!(dns.upstream_dns, ["tls://resolver.invalid"]);
-        for mock in mocks {
-            mock.assert_calls_async(1).await;
+    async fn observes_one_x_with_explicit_mode_and_upstream_comments() {
+        for (status, version) in [
+            (
+                include_str!("../../../testdata/api/status-v1.0.json"),
+                "1.0.0",
+            ),
+            (
+                r#"{"version":"v1.1.0","running":true,"protection_enabled":true}"#,
+                "1.1.0",
+            ),
+        ] {
+            let server = MockServer::start_async().await;
+            let bodies = bodies_with_status_and_dns(
+                status,
+                include_str!("../../../testdata/api/dns-info-v1.0.json"),
+            );
+            let mocks = serve(&server, &bodies).await;
+            let report = observe(&server).await.expect("1.x observation");
+            assert!(report.complete);
+            assert_eq!(report.server_version.as_deref(), Some(version));
+            let dns = report.dns.expect("DNS settings");
+            assert_eq!(dns.upstream_mode, "load_balance");
+            assert_eq!(dns.upstream_dns, ["tls://resolver.invalid"]);
+            for mock in mocks {
+                mock.assert_calls_async(1).await;
+            }
         }
     }
 
@@ -1279,7 +1290,7 @@ mod tests {
     async fn rejects_an_unsupported_server_version_before_other_requests() {
         for (requirement, version) in [
             (Config::supported_adguard_version_requirement(), "v0.108.0"),
-            (Config::supported_adguard_version_requirement(), "v1.1.0"),
+            (Config::supported_adguard_version_requirement(), "v2.0.0"),
             (">=0.107.78,<0.108.0", "v1.0.0"),
         ] {
             let server = MockServer::start_async().await;
