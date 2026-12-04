@@ -19,17 +19,21 @@ the pinned Rust version is tested.
 
 ## AdGuard Home
 
-The default supported range is `>=0.107.78,<0.108.0`. Maintainer live observations
-were against `0.107.78`; synthetic fixtures and mock-server tests cover the
-request and decoder boundaries. Patch versions within the range are accepted,
-but have not each been tested live. Unknown extra response fields are ignored;
-required fields remain strict.
+Sentinel monitors stable AdGuard Home 1.x releases by default
+(`>=1.0.0,<2.0.0`). Minor and patch upgrades need no configuration change.
+All six GETs and upstream policy checks passed against the official 1.0.0
+and 1.0.1 macOS ARM64 binaries on loopback with synthetic DNS traffic.
 
-A different range requires
-`observation.allow_untested_adguard_version = true` alongside
-`adguard_version_requirement`. Each run then warns. The configured range is
-still enforced before later endpoints are requested. An override is an untested
-operator choice, not an extension of support.
+Upgrade any 0.x resolvers before switching to this Sentinel version. Remove
+an old `adguard_version_requirement` from `[observation]` to use the default.
+A custom requirement needs `allow_untested_adguard_version = true`. Sentinel
+always rejects 0.x servers after the status request, including with an override.
+
+Upstream permits breaking changes in minor releases. Sentinel requires an
+explicit upstream mode and excludes comment lines beginning with `#` from
+the upstream set. An incompatible required field makes the observation
+incomplete. For example, 1.0.0 can return `filters: null` when no blocklists
+are configured, but Sentinel requires an array. [AdGuard Home 1.0 release notes](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.0)
 
 Both `auth = "none"` and `auth = "basic"` are supported. Omitting `auth` selects
 Basic for compatibility. No-auth sends no `Authorization` header; Basic reads

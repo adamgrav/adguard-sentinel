@@ -77,7 +77,6 @@ max_response_bytes = 4194304
 stats_lookback_ms = 3600000
 target_concurrency = 2
 minimum_complete_targets = 1
-adguard_version_requirement = ">=0.107.78,<0.108.0"
 [behavioral_baseline]
 target_ids = ["resolver-a", "resolver-b"]
 time_zone = "Europe/Amsterdam"

@@ -150,11 +150,13 @@
       "additionalProperties": false,
       "properties": {
         "adguard_version_requirement": {
+          "default": ">=1.0.0,<2.0.0",
+          "description": "Semver requirement checked before observation. Defaults to stable 1.x.",
           "type": "string"
         },
         "allow_untested_adguard_version": {
           "default": false,
-          "description": "Accept an `adguard_version_requirement` outside the range this release\nhas recorded evidence for. Defaults to false, so the tested range is\nwhat you get unless you say otherwise. An accepted untested range is\nstill enforced at the request boundary; only the choice of range is\nwidened, never the strictness of the check.",
+          "description": "Allow a custom version range different from the default. Sentinel\nstill enforces the configured range and validates each required response.",
           "type": "boolean"
         },
         "max_response_bytes": {
@@ -194,8 +196,7 @@
         "max_response_bytes",
         "stats_lookback_ms",
         "target_concurrency",
-        "minimum_complete_targets",
-        "adguard_version_requirement"
+        "minimum_complete_targets"
       ],
       "type": "object"
     },
@@ -442,7 +443,7 @@
     "observation": {
       "$ref": "#/$defs/ObservationConfig",
       "default": {
-        "adguard_version_requirement": ">=0.107.78,<0.108.0",
+        "adguard_version_requirement": ">=1.0.0,<2.0.0",
         "allow_untested_adguard_version": false,
         "max_response_bytes": 4194304,
         "minimum_complete_targets": 1,

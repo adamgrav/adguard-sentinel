@@ -2729,7 +2729,7 @@ mod tests {
             name: id.to_owned(),
             status: TargetStatus::Complete,
             complete: true,
-            server_version: Some("0.107.78".to_owned()),
+            server_version: Some("1.0.0".to_owned()),
             operational: Some(OperationalObservation {
                 protection_enabled: true,
                 queries,

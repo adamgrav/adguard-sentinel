@@ -111,7 +111,6 @@ max_response_bytes = 4194304
 stats_lookback_ms = 3600000
 target_concurrency = 1
 minimum_complete_targets = 1
-adguard_version_requirement = ">=0.107.78,<0.108.0"
 [notifications]
 provider = "pushover"
 [notifications.pushover]
@@ -576,7 +575,7 @@ fn maximum_unsigned_counts_survive_observation_sqlite_and_cli_json() {
         (
             "/control/status",
             serde_json::json!({
-                "protection_enabled": true, "running": true, "version": "v0.107.78",
+                "protection_enabled": true, "running": true, "version": "v1.0.0",
             }),
         ),
         (

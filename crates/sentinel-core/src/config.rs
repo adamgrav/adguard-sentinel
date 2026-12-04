@@ -14,7 +14,8 @@ const CONFIG_VERSION: u32 = 1;
 const MAX_CONFIG_BYTES: u64 = 1_048_576;
 const MAX_TARGETS: usize = 64;
 const MAX_RESPONSE_BYTES: u64 = 16 * 1_048_576;
-const SUPPORTED_ADGUARD_REQUIREMENT: &str = ">=0.107.78,<0.108.0";
+const SUPPORTED_ADGUARD_REQUIREMENT: &str = ">=1.0.0,<2.0.0";
+pub const ADGUARD_UPSTREAM_MODES: &[&str] = &["load_balance", "parallel", "fastest_addr"];
 const DEFAULT_CONDITION_PROFILE_ID: &str = "current";
 
 #[derive(Debug, Error)]
@@ -84,14 +85,17 @@ pub struct ObservationConfig {
     pub stats_lookback_ms: u64,
     pub target_concurrency: usize,
     pub minimum_complete_targets: usize,
+    /// Semver requirement checked before observation. Defaults to stable 1.x.
+    #[serde(default = "default_adguard_version_requirement")]
     pub adguard_version_requirement: String,
-    /// Accept an `adguard_version_requirement` outside the range this release
-    /// has recorded evidence for. Defaults to false, so the tested range is
-    /// what you get unless you say otherwise. An accepted untested range is
-    /// still enforced at the request boundary; only the choice of range is
-    /// widened, never the strictness of the check.
+    /// Allow a custom version range different from the default. Sentinel
+    /// still enforces the configured range and validates each required response.
     #[serde(default)]
     pub allow_untested_adguard_version: bool,
+}
+
+fn default_adguard_version_requirement() -> String {
+    SUPPORTED_ADGUARD_REQUIREMENT.to_owned()
 }
 
 impl Default for ObservationConfig {
@@ -103,7 +107,7 @@ impl Default for ObservationConfig {
             stats_lookback_ms: 3_600_000,
             target_concurrency: 2,
             minimum_complete_targets: 1,
-            adguard_version_requirement: SUPPORTED_ADGUARD_REQUIREMENT.to_owned(),
+            adguard_version_requirement: default_adguard_version_requirement(),
             allow_untested_adguard_version: false,
         }
     }
@@ -350,13 +354,13 @@ impl Config {
         }
         if VersionReq::parse(&self.observation.adguard_version_requirement).is_err() {
             errors.push(
-                "observation.adguard_version_requirement is not a semver requirement".to_owned(),
+                "observation.adguard_version_requirement must be a semver requirement".to_owned(),
             );
         } else if self.uses_untested_adguard_version()
             && !self.observation.allow_untested_adguard_version
         {
             errors.push(format!(
-                "observation.adguard_version_requirement is {:?}, but only {SUPPORTED_ADGUARD_REQUIREMENT:?} has recorded evidence; set observation.allow_untested_adguard_version = true to accept an untested range",
+                "observation.adguard_version_requirement is {:?}. Remove it to use {SUPPORTED_ADGUARD_REQUIREMENT:?}. Custom ranges require observation.allow_untested_adguard_version = true. AdGuard Home 0.x cannot be monitored",
                 self.observation.adguard_version_requirement
             ));
         }
@@ -383,14 +387,12 @@ impl Config {
         }
     }
 
-    /// True when the configured `AdGuard` version requirement is not the range
-    /// this release has recorded evidence for. Says nothing about whether the
-    /// requirement was accepted; `validate` decides that.
+    /// True when the configuration selects a range different from the default.
     pub fn uses_untested_adguard_version(&self) -> bool {
         self.observation.adguard_version_requirement != SUPPORTED_ADGUARD_REQUIREMENT
     }
 
-    /// The version requirement this release has recorded evidence for.
+    /// The default version requirement for this release.
     pub fn supported_adguard_version_requirement() -> &'static str {
         SUPPORTED_ADGUARD_REQUIREMENT
     }
@@ -480,11 +482,19 @@ fn validate_policies(policies: &BTreeMap<String, PolicyConfig>, errors: &mut Vec
         if policy
             .upstream_mode
             .as_deref()
-            .is_some_and(|mode| mode.trim().is_empty())
+            .is_some_and(|mode| !ADGUARD_UPSTREAM_MODES.contains(&mode))
         {
-            errors.push(format!("policy {id:?} upstream_mode must not be empty"));
+            errors.push(format!(
+                "policy {id:?} upstream_mode must be one of {}",
+                ADGUARD_UPSTREAM_MODES.join(", ")
+            ));
         }
         if let Some(upstream_dns) = &policy.upstream_dns {
+            if upstream_dns.iter().any(|entry| entry.starts_with('#')) {
+                errors.push(format!(
+                    "policy {id:?} upstream_dns must omit resolver comments"
+                ));
+            }
             let upstreams: BTreeSet<_> = upstream_dns.iter().collect();
             if upstream_dns.is_empty()
                 || upstreams.len() != upstream_dns.len()
@@ -824,6 +834,55 @@ mod tests {
                 .to_string()
                 .contains("target \"resolver-a\" password_file is required when auth is basic")
         );
+    }
+
+    #[test]
+    fn rejects_upstream_policy_that_cannot_match_an_observation() {
+        let mut config: Config =
+            toml::from_str(include_str!("../../../config.example.toml")).expect("config");
+        let policy = config.policies.get_mut("home").expect("policy");
+        policy.upstream_mode = Some("load_balanced".to_owned());
+        policy.upstream_dns = Some(vec![
+            "# comment".to_owned(),
+            "tls://resolver.invalid".to_owned(),
+        ]);
+        let error = config
+            .validate(false)
+            .expect_err("invalid upstream policy")
+            .to_string();
+        assert!(error.contains("upstream_mode must be one of"));
+        assert!(error.contains("upstream_dns must omit resolver comments"));
+    }
+
+    #[test]
+    fn default_version_requirement_accepts_stable_one_x() {
+        let mut config: Config =
+            toml::from_str(include_str!("../../../config.minimal.toml")).expect("config");
+        let range = super::VersionReq::parse(&config.observation.adguard_version_requirement)
+            .expect("default range");
+        for (version, supported) in [
+            ("0.107.78", false),
+            ("1.0.0-b.2", false),
+            ("1.0.0", true),
+            ("1.0.1", true),
+            ("1.1.0", true),
+            ("1.20.3", true),
+            ("1.1.0-beta.1", false),
+            ("2.0.0", false),
+        ] {
+            let version = semver::Version::parse(version).expect("test version");
+            assert_eq!(range.matches(&version), supported, "{version}");
+        }
+        ">=0.107.78,<0.108.0".clone_into(&mut config.observation.adguard_version_requirement);
+        assert!(config.validate(false).is_err());
+        "=2.0.0".clone_into(&mut config.observation.adguard_version_requirement);
+        assert!(config.validate(false).is_err());
+        config.observation.allow_untested_adguard_version = true;
+        config.validate(false).expect("explicit untested override");
+        for invalid in ["", "invalid"] {
+            invalid.clone_into(&mut config.observation.adguard_version_requirement);
+            assert!(config.validate(false).is_err(), "{invalid}");
+        }
     }
 
     #[test]

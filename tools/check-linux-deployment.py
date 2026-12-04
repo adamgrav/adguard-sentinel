@@ -27,7 +27,7 @@ AUTHORIZATION = "Basic " + base64.b64encode(
 ).decode()
 BODIES = {
     "/control/status": {
-        "protection_enabled": True, "running": True, "version": "v0.107.78",
+        "protection_enabled": True, "running": True, "version": "v1.0.0",
     },
     "/control/stats": {
         "num_dns_queries": 5000, "num_blocked_filtering": 1250,
@@ -117,7 +117,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif mode == "authentication-rejected":
             self.reply(401, {})
         elif mode == "malformed" and parsed.path == "/control/status":
-            self.reply(200, {"version": "v0.107.78"})
+            self.reply(200, {"version": "v1.0.0"})
         else:
             self.reply(200, BODIES[parsed.path])
 
@@ -154,7 +154,6 @@ max_response_bytes = 4194304
 stats_lookback_ms = 3600000
 target_concurrency = 1
 minimum_complete_targets = 1
-adguard_version_requirement = ">=0.107.78,<0.108.0"
 [condition_profiles.current]
 authentication_rejected_sustain_runs = 1
 api_unavailable_sustain_runs = 1

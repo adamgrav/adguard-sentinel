@@ -5,6 +5,13 @@ Notable changes to AdGuard Sentinel. The format follows
 
 ## Unreleased
 
+### Changed
+
+- Require AdGuard Home 1.x for supported observations. Upgrade 0.107 resolvers
+  before switching Sentinel, then remove any old 0.107-only version requirement.
+  Stable 1.x minor and patch updates are accepted by default. See
+  [SUPPORT](docs/SUPPORT.md#adguard-home).
+
 ### Security
 
 - Update `url` to 2.5.9 for RUSTSEC-2026-0592.

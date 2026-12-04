@@ -197,8 +197,8 @@ fn warn_untested_adguard_version(config: &Config) {
     if config.uses_untested_adguard_version() {
         tracing::warn!(
             configured = %config.observation.adguard_version_requirement,
-            evidence_for = %Config::supported_adguard_version_requirement(),
-            "accepting an AdGuard Home version requirement with no recorded evidence behind it"
+            default_requirement = %Config::supported_adguard_version_requirement(),
+            "using a custom AdGuard Home version requirement"
         );
     }
 }
@@ -889,7 +889,6 @@ max_response_bytes = 4194304
 stats_lookback_ms = 3600000
 target_concurrency = 1
 minimum_complete_targets = 1
-adguard_version_requirement = ">=0.107.78,<0.108.0"
 [behavioral_baseline]
 target_ids = ["resolver-a"]
 time_zone = "Europe/Amsterdam"

@@ -1,5 +1,6 @@
 {
   "upstream_dns": [
+    "# Resolver list",
     "quic://dns10.quad9.net",
     "tls://unfiltered.adguard-dns.com",
     "https://cloudflare-dns.com/dns-query"
@@ -7,7 +8,7 @@
   "upstream_dns_file": "",
   "bootstrap_dns": ["192.0.2.9"],
   "fallback_dns": [],
-  "upstream_mode": "",
+  "upstream_mode": "load_balance",
   "protection_enabled": true,
   "ratelimit": 20,
   "blocking_mode": "default",
