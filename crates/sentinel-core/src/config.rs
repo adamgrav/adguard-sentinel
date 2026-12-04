@@ -14,8 +14,16 @@ const CONFIG_VERSION: u32 = 1;
 const MAX_CONFIG_BYTES: u64 = 1_048_576;
 const MAX_TARGETS: usize = 64;
 const MAX_RESPONSE_BYTES: u64 = 16 * 1_048_576;
-const SUPPORTED_ADGUARD_REQUIREMENT: &str = ">=0.107.78,<0.108.0";
+const SUPPORTED_ADGUARD_REQUIREMENT: &str = ">=0.107.78,<0.108.0 || >=1.0.0,<1.1.0";
 const DEFAULT_CONDITION_PROFILE_ID: &str = "current";
+
+/// Each alternative is a Cargo-style semver requirement.
+pub fn parse_adguard_version_ranges(requirement: &str) -> Result<Vec<VersionReq>, semver::Error> {
+    requirement
+        .split("||")
+        .map(|part| VersionReq::parse(part.trim()))
+        .collect()
+}
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -84,6 +92,7 @@ pub struct ObservationConfig {
     pub stats_lookback_ms: u64,
     pub target_concurrency: usize,
     pub minimum_complete_targets: usize,
+    /// Semver requirements separated by `||`. The server must match at least one.
     pub adguard_version_requirement: String,
     /// Accept an `adguard_version_requirement` outside the range this release
     /// has recorded evidence for. Defaults to false, so the tested range is
@@ -348,15 +357,15 @@ impl Config {
                     .to_owned(),
             );
         }
-        if VersionReq::parse(&self.observation.adguard_version_requirement).is_err() {
+        if parse_adguard_version_ranges(&self.observation.adguard_version_requirement).is_err() {
             errors.push(
-                "observation.adguard_version_requirement is not a semver requirement".to_owned(),
+                "observation.adguard_version_requirement must contain semver requirements separated by ||".to_owned(),
             );
         } else if self.uses_untested_adguard_version()
             && !self.observation.allow_untested_adguard_version
         {
             errors.push(format!(
-                "observation.adguard_version_requirement is {:?}, but only {SUPPORTED_ADGUARD_REQUIREMENT:?} has recorded evidence; set observation.allow_untested_adguard_version = true to accept an untested range",
+                "observation.adguard_version_requirement is {:?}, outside the recorded choices {SUPPORTED_ADGUARD_REQUIREMENT:?}; set observation.allow_untested_adguard_version = true to accept an untested range",
                 self.observation.adguard_version_requirement
             ));
         }
@@ -387,7 +396,12 @@ impl Config {
     /// this release has recorded evidence for. Says nothing about whether the
     /// requirement was accepted; `validate` decides that.
     pub fn uses_untested_adguard_version(&self) -> bool {
-        self.observation.adguard_version_requirement != SUPPORTED_ADGUARD_REQUIREMENT
+        let configured = self.observation.adguard_version_requirement.as_str();
+        configured.split("||").any(|part| {
+            !SUPPORTED_ADGUARD_REQUIREMENT
+                .split("||")
+                .any(|supported| supported.trim() == part.trim())
+        })
     }
 
     /// The version requirement this release has recorded evidence for.
@@ -824,6 +838,45 @@ mod tests {
                 .to_string()
                 .contains("target \"resolver-a\" password_file is required when auth is basic")
         );
+    }
+
+    #[test]
+    fn supported_version_ranges_preserve_legacy_pins_and_exclude_future_minors() {
+        let mut config: Config =
+            toml::from_str(include_str!("../../../config.minimal.toml")).expect("config");
+        let ranges =
+            super::parse_adguard_version_ranges(&config.observation.adguard_version_requirement)
+                .expect("default ranges");
+        for (version, supported) in [
+            ("0.107.77", false),
+            ("0.107.78", true),
+            ("0.107.80", true),
+            ("0.108.0", false),
+            ("1.0.0-b.2", false),
+            ("1.0.0", true),
+            ("1.0.1", true),
+            ("1.1.0", false),
+            ("2.0.0", false),
+        ] {
+            let version = semver::Version::parse(version).expect("test version");
+            assert_eq!(
+                ranges.iter().any(|range| range.matches(&version)),
+                supported,
+                "{version}"
+            );
+        }
+        for range in [">=0.107.78,<0.108.0", ">=1.0.0,<1.1.0"] {
+            range.clone_into(&mut config.observation.adguard_version_requirement);
+            config.validate(false).expect("supported pin");
+        }
+        ">=0.107.78,<1.1.0".clone_into(&mut config.observation.adguard_version_requirement);
+        assert!(config.validate(false).is_err());
+        config.observation.allow_untested_adguard_version = true;
+        config.validate(false).expect("explicit untested override");
+        for invalid in ["", ">=1.0 ||", "|| >=1.0", ">=1.0 || invalid"] {
+            invalid.clone_into(&mut config.observation.adguard_version_requirement);
+            assert!(config.validate(false).is_err(), "{invalid}");
+        }
     }
 
     #[test]

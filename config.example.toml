@@ -11,7 +11,7 @@ max_response_bytes = 4194304
 stats_lookback_ms = 3600000
 target_concurrency = 2
 minimum_complete_targets = 1
-adguard_version_requirement = ">=0.107.78,<0.108.0"
+adguard_version_requirement = ">=0.107.78,<0.108.0 || >=1.0.0,<1.1.0"
 allow_untested_adguard_version = false
 
 [behavioral_baseline]

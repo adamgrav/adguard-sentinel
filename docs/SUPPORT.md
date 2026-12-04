@@ -19,17 +19,25 @@ the pinned Rust version is tested.
 
 ## AdGuard Home
 
-The default supported range is `>=0.107.78,<0.108.0`. Maintainer live observations
-were against `0.107.78`; synthetic fixtures and mock-server tests cover the
-request and decoder boundaries. Patch versions within the range are accepted,
-but have not each been tested live. Unknown extra response fields are ignored;
-required fields remain strict.
+The default `adguard_version_requirement` accepts either supported release line.
 
-A different range requires
-`observation.allow_untested_adguard_version = true` alongside
-`adguard_version_requirement`. Each run then warns. The configured range is
-still enforced before later endpoints are requested. An override is an untested
-operator choice, not an extension of support.
+| Range | Recorded evidence |
+| --- | --- |
+| `>=0.107.78,<0.108.0` | Maintainer live observations on 0.107.78 |
+| `>=1.0.0,<1.1.0` | All six GETs and upstream policy checks passed against the official 1.0.0 and 1.0.1 macOS ARM64 binaries on loopback with synthetic DNS traffic |
+
+An explicit range continues to restrict every target. For a rolling upgrade
+from 0.107, set `adguard_version_requirement = ">=0.107.78,<0.108.0 || >=1.0.0,<1.1.0"`.
+Either range also works alone. A different range requires
+`observation.allow_untested_adguard_version = true` and produces a warning.
+Sentinel checks the version before requesting statistics or policy data.
+Future minor releases need separate qualification because upstream permits
+breaking changes in minor releases. [AdGuard Home 1.0 release notes](https://github.com/AdguardTeam/AdGuardHome/releases/tag/v1.0.0)
+
+In 1.0, upstream comment lines beginning with `#` are excluded from the
+upstream set and the server must report an explicit mode. With no blocklists
+configured, 1.0.0 can return `filters: null`. Sentinel requires an array and
+reports that observation as incomplete.
 
 Both `auth = "none"` and `auth = "basic"` are supported. Omitting `auth` selects
 Basic for compatibility. No-auth sends no `Authorization` header; Basic reads

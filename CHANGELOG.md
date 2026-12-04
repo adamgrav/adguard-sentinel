@@ -5,6 +5,12 @@ Notable changes to AdGuard Sentinel. The format follows
 
 ## Unreleased
 
+### Added
+
+- Support AdGuard Home 1.0.x alongside 0.107.78 and later 0.107 patches.
+  Configurations pinned to the old range must opt into the new range before
+  upgrading a resolver. See [SUPPORT](docs/SUPPORT.md#adguard-home).
+
 ### Security
 
 - Update `url` to 2.5.9 for RUSTSEC-2026-0592.

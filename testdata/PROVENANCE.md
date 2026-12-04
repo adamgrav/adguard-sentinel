@@ -2,8 +2,10 @@
 
 All API fixtures are synthetic. Every address is in an RFC 5737 documentation
 range and every service name is a reserved `.invalid` name. Their shapes were
-authored against AdGuard Home v0.107.78's tagged OpenAPI specification and the
-fields this crate actually requires. They are not captured API output, so they
+authored against the tagged AdGuard Home OpenAPI specifications for
+[v0.107.78](https://github.com/AdguardTeam/AdGuardHome/blob/v0.107.78/openapi/openapi.yaml)
+and [v1.0.0](https://github.com/AdguardTeam/AdGuardHome/blob/v1.0.0/openapi/openapi.yaml).
+They are not captured API output, so they
 contain no query-log records, real client identities, credentials, private
 hostnames, or copied UI content.
 
@@ -41,6 +43,8 @@ forward-compatible patch releases.
 
 | File | Asserts |
 | --- | --- |
+| `api/status-v1.0.json` | The default version gate accepts a running 1.0.0 server |
+| `api/dns-info-v1.0.json` | An explicit mode is required and a comment does not enter the upstream set |
 | `api/dns-info-explicit-mode.json` | An explicit `load_balance` mode is preserved unchanged |
 | `api/dns-info-parallel-mode.json` | A declared mode other than the golden one, used to drive a resolution after an alert |
 

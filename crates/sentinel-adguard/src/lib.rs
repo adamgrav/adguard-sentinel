@@ -9,7 +9,9 @@ use reqwest::header::{ACCEPT, ACCEPT_ENCODING, USER_AGENT};
 use reqwest::{Client, StatusCode};
 use secrecy::{ExposeSecret, SecretString};
 use semver::{Version, VersionReq};
-use sentinel_core::config::{PolicyConfig, normalize_dns_name, normalize_rewrite_answer};
+use sentinel_core::config::{
+    PolicyConfig, normalize_dns_name, normalize_rewrite_answer, parse_adguard_version_ranges,
+};
 use sentinel_core::{
     DnsObservation, FilterObservation, OperationalObservation, RewriteObservation, TargetAuth,
     TargetConfig, TargetReport, TargetStatus, UpstreamObservation,
@@ -79,7 +81,7 @@ pub trait AdGuardReadClient: Send + Sync {
 pub struct ReqwestAdGuardClient {
     client: Client,
     max_response_bytes: u64,
-    version_requirement: VersionReq,
+    version_ranges: Vec<VersionReq>,
 }
 
 impl ReqwestAdGuardClient {
@@ -88,12 +90,13 @@ impl ReqwestAdGuardClient {
         max_response_bytes: u64,
         version_requirement: &str,
     ) -> Result<Self, AdGuardError> {
-        let version_requirement = VersionReq::parse(version_requirement).map_err(|error| {
-            AdGuardError::InvalidResponse {
-                endpoint: "configuration",
-                detail: format!("invalid version requirement: {error}"),
-            }
-        })?;
+        let version_ranges =
+            parse_adguard_version_ranges(version_requirement).map_err(|error| {
+                AdGuardError::InvalidResponse {
+                    endpoint: "configuration",
+                    detail: format!("invalid version requirement: {error}"),
+                }
+            })?;
         // Keep bundled roots and ring when reqwest defaults to platform verification.
         let tls = rustls::ClientConfig::builder()
             .with_root_certificates(
@@ -116,7 +119,7 @@ impl ReqwestAdGuardClient {
         Ok(Self {
             client,
             max_response_bytes,
-            version_requirement,
+            version_ranges,
         })
     }
 
@@ -223,10 +226,19 @@ impl AdGuardReadClient for ReqwestAdGuardClient {
                 detail: "version is not semantic-version data".to_owned(),
             }
         })?;
-        if !self.version_requirement.matches(&version) {
+        if !self
+            .version_ranges
+            .iter()
+            .any(|range| range.matches(&version))
+        {
             return Err(AdGuardError::UnsupportedVersion {
                 observed: status.version,
-                required: self.version_requirement.to_string(),
+                required: self
+                    .version_ranges
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" || "),
             });
         }
         if !status.running {
@@ -254,7 +266,7 @@ impl AdGuardReadClient for ReqwestAdGuardClient {
             &statistics.top_upstreams_avg_time,
             &statistics.top_upstreams_responses,
         )?;
-        let dns = normalize_dns(dns)?;
+        let dns = normalize_dns(dns, &version)?;
         let filters = normalize_filters(filtering.filters, policy, now_unix_seconds)?;
         let rewrites = normalize_rewrites(rewrites)?;
         Ok(TargetReport {
@@ -480,7 +492,19 @@ fn normalize_upstreams(
     Ok(normalized)
 }
 
-fn normalize_dns(dns: DnsResponse) -> Result<DnsObservation, AdGuardError> {
+fn normalize_dns(mut dns: DnsResponse, version: &Version) -> Result<DnsObservation, AdGuardError> {
+    if version.major >= 1 {
+        if !matches!(
+            dns.upstream_mode.as_str(),
+            "load_balance" | "parallel" | "fastest_addr"
+        ) {
+            return Err(AdGuardError::InvalidResponse {
+                endpoint: Endpoint::DnsInfo.label(),
+                detail: "expected load_balance, parallel, or fastest_addr".to_owned(),
+            });
+        }
+        dns.upstream_dns.retain(|entry| !entry.starts_with('#'));
+    }
     let upstream_mode = if dns.upstream_mode.is_empty() {
         // AdGuard Home 0.107.78 serializes its load-balancing mode as the
         // legacy empty-string API value.  Normalize that documented alias at
@@ -647,7 +671,6 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000;
     const ONE_HOUR_BEFORE_NOW: i64 = 1_799_996_400;
-    const REQUIREMENT: &str = ">=0.107.78,<0.108.0";
     const MAX_BYTES: u64 = 4_194_304;
     const TIMEOUT_MS: u64 = 5_000;
     const LOOKBACK_MS: u64 = 3_600_000;
@@ -690,10 +713,17 @@ mod tests {
         include_str!("../../../testdata/api/malformed-enabled-filter-without-update.json");
 
     fn golden_bodies() -> Vec<(&'static str, &'static str)> {
+        bodies_with_status_and_dns(STATUS, DNS_INFO)
+    }
+
+    fn bodies_with_status_and_dns(
+        status: &'static str,
+        dns: &'static str,
+    ) -> Vec<(&'static str, &'static str)> {
         vec![
-            (STATUS_PATH, STATUS),
+            (STATUS_PATH, status),
             (STATS_PATH, STATS),
-            (DNS_INFO_PATH, DNS_INFO),
+            (DNS_INFO_PATH, dns),
             (FILTERING_PATH, FILTERING_STATUS),
             (REWRITE_LIST_PATH, REWRITE_LIST),
             (REWRITE_SETTINGS_PATH, REWRITE_SETTINGS),
@@ -755,7 +785,12 @@ mod tests {
     }
 
     fn bounded_client(timeout_ms: u64, max_response_bytes: u64) -> ReqwestAdGuardClient {
-        ReqwestAdGuardClient::new(timeout_ms, max_response_bytes, REQUIREMENT).expect("client")
+        ReqwestAdGuardClient::new(
+            timeout_ms,
+            max_response_bytes,
+            Config::supported_adguard_version_requirement(),
+        )
+        .expect("client")
     }
 
     async fn observe_with(
@@ -833,6 +868,38 @@ mod tests {
             .expect("TLS works when the synthetic CA is trusted");
         assert!(response.status().is_success());
         mocks[0].assert_calls_async(1).await;
+    }
+
+    #[tokio::test]
+    async fn observes_one_zero_with_explicit_mode_and_upstream_comments() {
+        let server = MockServer::start_async().await;
+        let bodies = bodies_with_status_and_dns(
+            include_str!("../../../testdata/api/status-v1.0.json"),
+            include_str!("../../../testdata/api/dns-info-v1.0.json"),
+        );
+        let mocks = serve(&server, &bodies).await;
+        let report = observe(&server).await.expect("1.0 observation");
+        assert!(report.complete);
+        assert_eq!(report.server_version.as_deref(), Some("1.0.0"));
+        let dns = report.dns.expect("DNS settings");
+        assert_eq!(dns.upstream_mode, "load_balance");
+        assert_eq!(dns.upstream_dns, ["tls://resolver.invalid"]);
+        for mock in mocks {
+            mock.assert_calls_async(1).await;
+        }
+    }
+
+    #[test]
+    fn modern_dns_requires_a_known_mode_and_at_least_one_upstream() {
+        let version = semver::Version::new(1, 0, 0);
+        for mode in ["", " ", "unknown"] {
+            let mut dns = dns_of(DNS_INFO);
+            mode.clone_into(&mut dns.upstream_mode);
+            assert!(normalize_dns(dns, &version).is_err());
+        }
+        let mut dns = dns_of(DNS_INFO_EXPLICIT_MODE);
+        dns.upstream_dns = vec!["# no resolvers".to_owned()];
+        assert!(normalize_dns(dns, &version).is_err());
     }
 
     #[tokio::test]
@@ -1210,47 +1277,56 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_an_unsupported_server_version_before_other_requests() {
-        let server = MockServer::start_async().await;
-        let _mocks = serve(
-            &server,
-            &replacing(
-                STATUS_PATH,
-                r#"{"protection_enabled":true,"running":true,"version":"v0.108.0"}"#,
-            ),
-        )
-        .await;
-        let stats = serve(&server, &[(STATS_PATH, STATS)]).await;
-
-        let error = observe(&server)
-            .await
-            .expect_err("unsupported version must fail");
-
-        assert!(matches!(error, AdGuardError::UnsupportedVersion { .. }));
-        for mock in stats {
-            mock.assert_calls_async(0).await;
+        for (requirement, version) in [
+            (Config::supported_adguard_version_requirement(), "v0.108.0"),
+            (Config::supported_adguard_version_requirement(), "v1.1.0"),
+            (">=0.107.78,<0.108.0", "v1.0.0"),
+        ] {
+            let server = MockServer::start_async().await;
+            let status = server.mock_async(|when, then| {
+                when.method(GET).path(STATUS_PATH);
+                then.json_body(serde_json::json!({"protection_enabled":true,"running":true,"version":version}));
+            }).await;
+            let later = serve(&server, &golden_bodies()[1..]).await;
+            let client =
+                ReqwestAdGuardClient::new(TIMEOUT_MS, MAX_BYTES, requirement).expect("client");
+            let error = observe_with(&client, &server)
+                .await
+                .expect_err("unsupported version must fail");
+            assert!(matches!(error, AdGuardError::UnsupportedVersion { .. }));
+            status.assert_calls_async(1).await;
+            for mock in later {
+                mock.assert_calls_async(0).await;
+            }
         }
     }
 
     #[test]
     fn normalizes_legacy_empty_upstream_mode_to_load_balance() {
-        let observation =
-            normalize_dns(dns_of(DNS_INFO)).expect("the legacy empty mode is load_balance");
+        let observation = normalize_dns(dns_of(DNS_INFO), &semver::Version::new(0, 107, 78))
+            .expect("the legacy empty mode is load_balance");
 
         assert_eq!(observation.upstream_mode, "load_balance");
     }
 
     #[test]
     fn preserves_explicit_load_balance_upstream_mode() {
-        let observation = normalize_dns(dns_of(DNS_INFO_EXPLICIT_MODE))
-            .expect("an explicit load_balance mode is valid");
+        let observation = normalize_dns(
+            dns_of(DNS_INFO_EXPLICIT_MODE),
+            &semver::Version::new(1, 0, 0),
+        )
+        .expect("an explicit load_balance mode is valid");
 
         assert_eq!(observation.upstream_mode, "load_balance");
     }
 
     #[test]
     fn rejects_a_whitespace_only_upstream_mode() {
-        let error = normalize_dns(dns_of(MALFORMED_WHITESPACE_UPSTREAM_MODE))
-            .expect_err("whitespace is not the legacy empty-string alias");
+        let error = normalize_dns(
+            dns_of(MALFORMED_WHITESPACE_UPSTREAM_MODE),
+            &semver::Version::new(0, 107, 78),
+        )
+        .expect_err("whitespace is not the legacy empty-string alias");
 
         assert_eq!(
             error.to_string(),
@@ -1260,10 +1336,13 @@ mod tests {
 
     #[test]
     fn rejects_empty_upstream_set_with_legacy_mode() {
-        let error = normalize_dns(DnsResponse {
-            upstream_dns: Vec::new(),
-            upstream_mode: String::new(),
-        })
+        let error = normalize_dns(
+            DnsResponse {
+                upstream_dns: Vec::new(),
+                upstream_mode: String::new(),
+            },
+            &semver::Version::new(0, 107, 78),
+        )
         .expect_err("an empty upstream set must remain invalid");
 
         assert_eq!(
@@ -1274,13 +1353,16 @@ mod tests {
 
     #[test]
     fn rejects_a_duplicated_upstream_set() {
-        let error = normalize_dns(DnsResponse {
-            upstream_dns: vec![
-                "tls://resolver.invalid".to_owned(),
-                "tls://resolver.invalid".to_owned(),
-            ],
-            upstream_mode: "load_balance".to_owned(),
-        })
+        let error = normalize_dns(
+            DnsResponse {
+                upstream_dns: vec![
+                    "tls://resolver.invalid".to_owned(),
+                    "tls://resolver.invalid".to_owned(),
+                ],
+                upstream_mode: "load_balance".to_owned(),
+            },
+            &semver::Version::new(1, 0, 0),
+        )
         .expect_err("a duplicated upstream set must be invalid");
 
         assert_eq!(
