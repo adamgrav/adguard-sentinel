@@ -95,6 +95,12 @@ jobs:
           cargo --version
           cc --version
 
+      # Restores the Cargo registry and dependency builds for this lockfile and
+      # toolchain, so it follows the toolchain step; after a miss, the post-job
+      # step saves them. A pull request's cache is visible only to it.
+      - name: Restore Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
       # Formatting and Clippy use the same pinned toolchain as the Nix job, which
       # runs them.
       - name: Run unit, integration, and documentation tests
