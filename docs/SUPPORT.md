@@ -13,7 +13,7 @@
 macOS deployment and Windows are unsupported. The local ARM source-build
 qualification is described below; it does not establish a release artifact.
 
-Builds use Rust `1.97.1`, edition 2024. Nix pins `nixpkgs`, the Rust overlay,
+Builds use Rust `1.100.1`, edition 2024. Nix pins `nixpkgs`, the Rust overlay,
 and crane in `flake.lock`; source builds need a C compiler/linker for bundled
 SQLite. Only the pinned Rust version is tested.
 

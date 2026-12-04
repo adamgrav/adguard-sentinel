@@ -5,6 +5,10 @@ Notable changes to AdGuard Sentinel. The format follows
 
 ## Unreleased
 
+### Changed
+
+- Source builds require Rust 1.100.1.
+
 ## 0.6.0 — 2026-12-04
 
 ### Upgrade

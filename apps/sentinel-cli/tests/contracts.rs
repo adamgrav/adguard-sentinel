@@ -205,7 +205,10 @@ fn produced_reports_validate_recursively_and_json_jsonl_and_storage_agree() {
     assert_valid(&validator, &first);
     assert_eq!(first["complete_targets"], 2);
     assert!(first["aggregate"].is_object());
-    assert!(!first["findings"].as_array().unwrap().is_empty());
+    assert_ne!(
+        first["findings"].as_array().unwrap().as_slice(),
+        [] as [serde_json::Value; 0]
+    );
     assert_eq!(first["notifications"][0]["status"], "suppressed");
     assert_eq!(first, value(&harness.report("json", "1")));
     assert_eq!(first, value(&harness.report("jsonl", "1")));

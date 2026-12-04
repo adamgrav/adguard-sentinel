@@ -23,7 +23,7 @@ nix develop -c just check
 ```
 
 With direnv, inspect `.envrc`, run `direnv allow`, then use `just check`.
-Without Nix, install Rust 1.97.1 and a C compiler/linker, then run:
+Without Nix, install Rust 1.100.1 and a C compiler/linker, then run:
 
 ```sh
 cargo fmt --all -- --check
