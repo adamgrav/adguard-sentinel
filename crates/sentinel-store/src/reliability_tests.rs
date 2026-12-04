@@ -167,6 +167,18 @@ fn a_writer_excludes_another_writer_but_allows_reports() {
     StateStore::open(&path).expect("ownership released");
 }
 
+#[test]
+fn writer_release_does_not_wait_for_an_inherited_file_descriptor() {
+    let directory = tempdir().expect("tempdir");
+    let path = directory.path().join("state.sqlite");
+    let owner = super::acquire_ownership(&path).expect("writer lock");
+    // Model the duplicate held by a child between fork and exec.
+    let inherited = owner.0.try_clone().expect("duplicate lock handle");
+    drop(owner);
+    super::acquire_ownership(&path).expect("next writer lock");
+    drop(inherited);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_symlink_alias_cannot_bypass_writer_ownership() {
