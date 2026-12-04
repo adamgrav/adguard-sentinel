@@ -54,7 +54,7 @@
         {
           default = rustPlatform.buildRustPackage {
             pname = "adguard-sentinel";
-            version = "0.5.1";
+            version = "0.6.0";
             src = cleanSource;
             cargoLock.lockFile = ./Cargo.lock;
             doCheck = true;
