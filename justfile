@@ -25,7 +25,16 @@ doc-check:
   python3 tools/check-docs.py
 
 # Requires network access to refresh the RustSec advisory database.
-supply-chain:
-  cargo deny --locked check advisories licenses bans sources
+advisories:
+  cargo deny --locked check advisories
 
-check: fmt-check lint test build schema-check doc-check supply-chain
+dependency-policy:
+  cargo deny --locked check licenses bans sources
+
+supply-chain: advisories dependency-policy
+
+# Checks whose result depends only on the commit. CI requires these; it runs
+# advisories on a schedule so a new advisory cannot block unrelated changes.
+gate: fmt-check lint test build schema-check doc-check dependency-policy
+
+check: gate advisories

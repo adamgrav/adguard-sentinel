@@ -4,9 +4,9 @@
 
 | Platform | Role | Installation | Recorded evidence |
 | --- | --- | --- | --- |
-| Linux `x86_64` | Deployment and development | Nix | Native Ubuntu CI build and full checks |
-| Linux `aarch64` | Deployment and development | Nix | Native Ubuntu ARM CI build and full checks |
-| Linux `x86_64` | Deployment and development | rustup source build | Ubuntu CI build, lint, and tests |
+| Linux `x86_64` | Deployment and development | Nix | Native Ubuntu CI build, tests, and development checks |
+| Linux `aarch64` | Deployment and development | Nix | Native Ubuntu ARM CI build and tests |
+| Linux `x86_64` | Deployment and development | rustup source build | Ubuntu CI build and tests |
 | Linux `aarch64` | Deployment and development | rustup source build | Local Debian ARM build and synthetic systemd acceptance |
 | macOS `aarch64` | Development | Nix | Maintainer-recorded package builds and checks |
 
