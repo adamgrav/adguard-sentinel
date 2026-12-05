@@ -483,15 +483,16 @@ impl StateStore {
 
     pub fn pending_outbox(&self, now: &str) -> Result<Vec<OutboxMessage>, StoreError> {
         let now = canonical_timestamp(now)?;
-        let mut statement = self.connection.prepare(
+        let mut statement = self.connection.prepare(&format!(
             "SELECT id, run_id, transition, title, message, priority, status
              FROM notification_outbox
-             WHERE status IN ('pending', 'retryable')
+             WHERE status IN ({})
                AND (next_retry_at IS NULL OR next_retry_at <= ?1)
              ORDER BY created_at ASC,
                       CASE transition WHEN 'alert' THEN 0 ELSE 1 END ASC,
                       rowid ASC",
-        )?;
+            OutboxTransition::CLAIM.sources_sql()?,
+        ))?;
         let rows = statement.query_map([&now], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -550,12 +551,10 @@ impl StateStore {
                     .to_owned(),
             ));
         }
-        if !matches!(
-            stored.status,
-            NotificationStatus::Pending | NotificationStatus::Retryable
-        ) || retry_at
-            .as_deref()
-            .is_some_and(|retry| retry > started_at.as_str())
+        if OutboxTransition::CLAIM.next(stored.status).is_none()
+            || retry_at
+                .as_deref()
+                .is_some_and(|retry| retry > started_at.as_str())
             || (stored.status == NotificationStatus::Retryable && retry_at.is_none())
         {
             return Err(StoreError::InvalidData(
@@ -583,9 +582,10 @@ impl StateStore {
             "INSERT INTO notification_attempts(id, notification_id, started_at, completed_at, outcome, executing_run_id) VALUES (?1, ?2, ?3, NULL, 'in_flight', ?4)",
             params![id, stored.id, started_at, executing_run_id],
         )?;
-        transaction.execute(
-            "UPDATE notification_outbox SET status = 'in_flight', attempt_id = ?2 WHERE id = ?1",
-            params![stored.id, id],
+        transition_outbox(
+            &transaction,
+            &stored.id,
+            &OutboxTransition::Claim { attempt_id: &id },
         )?;
         record_delivery_activity(
             &transaction,
@@ -749,25 +749,15 @@ impl StateStore {
                 "notification attempt lacks an unfinished durable record".to_owned(),
             ));
         }
-        let next_retry_at = if status == NotificationStatus::Retryable {
-            let completed = completed_at
-                .parse::<Timestamp>()
-                .map_err(|error| StoreError::InvalidData(error.to_string()))?;
-            let second = completed
-                .as_second()
-                .checked_add(5)
-                .ok_or_else(|| StoreError::InvalidData("retry timestamp overflows".to_owned()))?;
-            Some(format!(
-                "{:.9}",
-                Timestamp::new(second, completed.subsec_nanosecond())
-                    .map_err(|error| StoreError::InvalidData(error.to_string()))?
-            ))
-        } else {
-            None
-        };
-        transaction.execute(
-            "UPDATE notification_outbox SET status = ?2, delivered_at = ?3, remote_request_id = ?4, error_class = ?5, next_retry_at = ?6 WHERE id = ?1",
-            params![message.id, encode(status)?, if status == NotificationStatus::Delivered { Some(&completed_at) } else { None }, remote_request_id, error_class, next_retry_at],
+        transition_outbox(
+            &transaction,
+            &message.id,
+            &OutboxTransition::Settle {
+                status,
+                completed_at: &completed_at,
+                remote_request_id: remote_request_id.as_deref(),
+                error_class: error_class.as_deref(),
+            },
         )?;
         let delivery_state = match status {
             NotificationStatus::Delivered if message.transition == TransitionKind::Alert => {
@@ -1470,11 +1460,12 @@ fn cancel_unsent_condition(
 ) -> Result<(), StoreError> {
     let kind = kind.map(encode).transpose()?;
     let ids = {
-        let mut statement = transaction.prepare(
+        let mut statement = transaction.prepare(&format!(
             "SELECT n.id FROM notification_outbox n JOIN notification_conditions c ON c.notification_id = n.id
              WHERE c.condition_id = ?1 AND (?2 IS NULL OR n.transition = ?2)
-               AND n.status IN ('pending', 'retryable') ORDER BY n.created_at, n.rowid",
-        )?;
+               AND n.status IN ({}) ORDER BY n.created_at, n.rowid",
+            OutboxTransition::Cancel.sources_sql()?,
+        ))?;
         statement
             .query_map(params![condition_id, kind], |row| row.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?
@@ -1506,7 +1497,7 @@ fn cancel_unsent_condition(
                 )?;
             }
         }
-        transaction.execute("UPDATE notification_outbox SET status = 'cancelled', next_retry_at = NULL WHERE id = ?1", [&original.id])?;
+        transition_outbox(transaction, &original.id, &OutboxTransition::Cancel)?;
     }
     Ok(())
 }
@@ -1522,6 +1513,134 @@ fn notification_members(
         .query_map([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<Result<Vec<_>, _>>()
         .map_err(StoreError::from)
+}
+
+/// A change to a notification's outbox status after its creation.
+#[derive(Clone, Copy, Debug)]
+enum OutboxTransition<'a> {
+    /// A delivery attempt claims the message before sending.
+    Claim { attempt_id: &'a str },
+    /// The in-flight attempt finished with `status`.
+    Settle {
+        status: NotificationStatus,
+        completed_at: &'a str,
+        remote_request_id: Option<&'a str>,
+        error_class: Option<&'a str>,
+    },
+    /// Recovery or a new episode made the unsent message obsolete.
+    Cancel,
+}
+
+const NOTIFICATION_STATUSES: [NotificationStatus; 8] = [
+    NotificationStatus::Pending,
+    NotificationStatus::InFlight,
+    NotificationStatus::Suppressed,
+    NotificationStatus::Delivered,
+    NotificationStatus::Retryable,
+    NotificationStatus::Failed,
+    NotificationStatus::Unknown,
+    NotificationStatus::Cancelled,
+];
+
+/// An unsent message is retried no sooner than this after a retryable result.
+const RETRY_BACKOFF_SECONDS: i64 = 5;
+
+impl OutboxTransition<'_> {
+    const CLAIM: Self = Self::Claim { attempt_id: "" };
+
+    /// The status this transition leaves, or `None` when `from` cannot take it.
+    fn next(&self, from: NotificationStatus) -> Option<NotificationStatus> {
+        use NotificationStatus as S;
+        match (self, from) {
+            (Self::Claim { .. }, S::Pending | S::Retryable) => Some(S::InFlight),
+            (
+                Self::Settle {
+                    status: to @ (S::Delivered | S::Retryable | S::Failed | S::Unknown),
+                    ..
+                },
+                S::InFlight,
+            ) => Some(*to),
+            (Self::Cancel, S::Pending | S::Retryable) => Some(S::Cancelled),
+            _ => None,
+        }
+    }
+
+    /// The statuses this transition accepts, as a SQL list for selection.
+    fn sources_sql(&self) -> Result<String, StoreError> {
+        Ok(NOTIFICATION_STATUSES
+            .into_iter()
+            .filter(|status| self.next(*status).is_some())
+            .map(|status| encode(status).map(|value| format!("'{value}'")))
+            .collect::<Result<Vec<_>, _>>()?
+            .join(", "))
+    }
+}
+
+/// The only writer of an existing notification's outbox status (ADR 0014). It
+/// derives the columns that depend on the new status from it.
+fn transition_outbox(
+    transaction: &Transaction<'_>,
+    id: &str,
+    transition: &OutboxTransition<'_>,
+) -> Result<(), StoreError> {
+    let stored: String = transaction.query_row(
+        "SELECT status FROM notification_outbox WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    let from: NotificationStatus = decode(&stored)?;
+    let to = transition.next(from).ok_or_else(|| {
+        StoreError::InvalidData(format!(
+            "notification in status {stored} cannot take {transition:?}"
+        ))
+    })?;
+    let updated = match transition {
+        OutboxTransition::Claim { attempt_id } => transaction.execute(
+            "UPDATE notification_outbox SET status = ?3, attempt_id = ?4 WHERE id = ?1 AND status = ?2",
+            params![id, stored, encode(to)?, attempt_id],
+        )?,
+        OutboxTransition::Settle {
+            completed_at,
+            remote_request_id,
+            error_class,
+            ..
+        } => {
+            let delivered_at = (to == NotificationStatus::Delivered).then_some(*completed_at);
+            let next_retry_at = (to == NotificationStatus::Retryable)
+                .then(|| retry_time(completed_at))
+                .transpose()?;
+            transaction.execute(
+                "UPDATE notification_outbox SET status = ?3, delivered_at = ?4, remote_request_id = ?5, error_class = ?6, next_retry_at = ?7
+                 WHERE id = ?1 AND status = ?2",
+                params![id, stored, encode(to)?, delivered_at, remote_request_id, error_class, next_retry_at],
+            )?
+        }
+        OutboxTransition::Cancel => transaction.execute(
+            "UPDATE notification_outbox SET status = ?3, next_retry_at = NULL WHERE id = ?1 AND status = ?2",
+            params![id, stored, encode(to)?],
+        )?,
+    };
+    if updated != 1 {
+        return Err(StoreError::InvalidData(
+            "notification status changed during its transition".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn retry_time(completed_at: &str) -> Result<String, StoreError> {
+    let completed = completed_at
+        .parse::<Timestamp>()
+        .map_err(|error| StoreError::InvalidData(error.to_string()))?;
+    let second = completed
+        .as_second()
+        .checked_add(RETRY_BACKOFF_SECONDS)
+        .ok_or_else(|| StoreError::InvalidData("retry timestamp overflows".to_owned()))?;
+    Ok(format!(
+        "{:.9}",
+        Timestamp::new(second, completed.subsec_nanosecond())
+            .map_err(|error| StoreError::InvalidData(error.to_string()))?
+    ))
 }
 
 fn load_outbox_message(connection: &Connection, id: &str) -> Result<OutboxMessage, StoreError> {
@@ -2040,7 +2159,89 @@ mod tests {
     use sentinel_core::{NotificationStatus, OutboxMessage, TransitionKind};
     use tempfile::tempdir;
 
-    use super::{NotificationAttemptOutcome, StateStore, StoreError, prune_runs};
+    use super::{
+        NOTIFICATION_STATUSES, NotificationAttemptOutcome, OutboxTransition, StateStore,
+        StoreError, prune_runs, transition_outbox,
+    };
+
+    /// ADR 0014 rule 5: every status change an outbox transition may make.
+    #[test]
+    fn outbox_transitions_follow_their_table() {
+        use NotificationStatus as S;
+        const ALLOWED: &[(&str, S, S)] = &[
+            ("claim", S::Pending, S::InFlight),
+            ("claim", S::Retryable, S::InFlight),
+            ("settle", S::InFlight, S::Delivered),
+            ("settle", S::InFlight, S::Retryable),
+            ("settle", S::InFlight, S::Failed),
+            ("settle", S::InFlight, S::Unknown),
+            ("cancel", S::Pending, S::Cancelled),
+            ("cancel", S::Retryable, S::Cancelled),
+        ];
+        let allowed = |name: &str, from: S, to: S| ALLOWED.contains(&(name, from, to));
+        for from in NOTIFICATION_STATUSES {
+            assert_eq!(
+                OutboxTransition::CLAIM.next(from),
+                allowed("claim", from, S::InFlight).then_some(S::InFlight),
+                "claim from {from:?}",
+            );
+            assert_eq!(
+                OutboxTransition::Cancel.next(from),
+                allowed("cancel", from, S::Cancelled).then_some(S::Cancelled),
+                "cancel from {from:?}",
+            );
+            for to in NOTIFICATION_STATUSES {
+                let settle = OutboxTransition::Settle {
+                    status: to,
+                    completed_at: "2026-01-01T00:00:00Z",
+                    remote_request_id: None,
+                    error_class: None,
+                };
+                assert_eq!(
+                    settle.next(from),
+                    allowed("settle", from, to).then_some(to),
+                    "settle {from:?} as {to:?}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_outbox_transition_from_a_disallowed_status_writes_nothing() {
+        let directory = tempdir().expect("tempdir");
+        let mut store = StateStore::open(&directory.path().join("state.sqlite")).expect("store");
+        store
+            .connection
+            .execute(
+                "INSERT INTO runs(
+                   id, started_at, completed_at, mode, config_sha256, status,
+                   expected_targets, complete_targets, minimum_targets, exit_code
+                 ) VALUES ('run', ?1, ?1, 'live', 'sha256:synthetic', 'complete', 1, 1, 1, 0)",
+                ["2026-01-01T00:00:00Z"],
+            )
+            .expect("run");
+        store
+            .connection
+            .execute(
+                "INSERT INTO notification_outbox(
+                   id, run_id, transition, title, message, priority, status, created_at
+                 ) VALUES ('notification', 'run', 'alert', 'title', '- summary', 0, 'delivered', ?1)",
+                ["2026-01-01T00:00:00Z"],
+            )
+            .expect("outbox");
+        let transaction = store.connection.transaction().expect("transaction");
+        let error = transition_outbox(&transaction, "notification", &OutboxTransition::Cancel)
+            .expect_err("a delivered notification cannot be cancelled");
+        assert!(matches!(error, StoreError::InvalidData(_)));
+        let status: String = transaction
+            .query_row(
+                "SELECT status FROM notification_outbox WHERE id = 'notification'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("status");
+        assert_eq!(status, "delivered");
+    }
 
     #[test]
     fn schema_checksum_is_stable() {

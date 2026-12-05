@@ -60,7 +60,7 @@ persisted state machine one owner. Known exceptions are listed until removed.
 | --- | --- | --- |
 | Condition latch: lifecycle, counters, episode | `ConditionState::advance` | None |
 | Alert delivery state | `ConditionState::advance` | `record_notification_attempt` writes delivery results |
-| Notification outbox status | None | Written by `insert_outbox`, `begin_notification_attempt`, `record_notification_attempt`, and `cancel_unsent_condition`; no transition table test |
+| Notification outbox status | `transition_outbox` | None |
 | Notification attempt outcome | `record_notification_attempt` | No transition table test |
 | Authentication cooldown | `update_runtime_states` | No transition table test |
 | Live or dry-run binding | `commit_run` | None |
