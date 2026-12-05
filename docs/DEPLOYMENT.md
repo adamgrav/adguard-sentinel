@@ -8,17 +8,17 @@ Commands below use a POSIX shell on Linux; `sudo` marks host-level installation.
 
 ### Nix
 
-Build v0.6.0:
+Build v0.6.1:
 
 ```sh
-nix build github:adamgrav/adguard-sentinel/v0.6.0
+nix build github:adamgrav/adguard-sentinel/v0.6.1
 ./result/bin/adguard-sentinel --help
 ```
 
 For a persistent systemd installation, keep the output rooted:
 
 ```sh
-sudo nix build github:adamgrav/adguard-sentinel/v0.6.0 --out-link /opt/adguard-sentinel
+sudo nix build github:adamgrav/adguard-sentinel/v0.6.1 --out-link /opt/adguard-sentinel
 /opt/adguard-sentinel/bin/adguard-sentinel --help
 ```
 
@@ -29,12 +29,12 @@ reference the package directly; this repository exports no service module.
 
 ### Source or Cargo
 
-Building requires Rust 1.97.1 and a C compiler/linker. `rustup` reads the pinned
+Building requires Rust 1.100.1 and a C compiler/linker. `rustup` reads the pinned
 version inside the checkout. SQLite, TLS, and time-zone data are bundled; no
 system SQLite or OpenSSL development package is needed.
 
 ```sh
-git clone --branch v0.6.0 --depth 1 https://github.com/adamgrav/adguard-sentinel
+git clone --branch v0.6.1 --depth 1 https://github.com/adamgrav/adguard-sentinel
 cd adguard-sentinel
 cargo build --locked --release
 sudo install -Dm755 target/release/adguard-sentinel /usr/local/bin/adguard-sentinel
