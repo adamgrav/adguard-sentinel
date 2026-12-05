@@ -51,6 +51,22 @@ The CLI is the only application boundary. Domain errors remain typed below it.
 Clocks, the AdGuard reader, notification sink, and state repository are
 injectable. All project crates forbid unsafe Rust.
 
+## State ownership
+
+[ADR 0014](decisions/0014-persisted-state-has-one-owner.md) gives each
+persisted state machine one owner. Known exceptions are listed until removed.
+
+| State | Owner | Known exceptions |
+| --- | --- | --- |
+| Condition latch: lifecycle, counters, episode | `advance_condition` | `commit_run` cancels unsent notifications and resets an undelivered alert's delivery state; no transition table test |
+| Alert delivery state | `advance_condition` | `record_notification_attempt` writes delivery results |
+| Notification outbox status | None | Written by `insert_outbox`, `begin_notification_attempt`, `record_notification_attempt`, and `cancel_unsent_condition`; no transition table test |
+| Notification attempt outcome | `record_notification_attempt` | No transition table test |
+| Authentication cooldown | `update_runtime_states` | No transition table test |
+| Live or dry-run binding | `commit_run` | None |
+| State schema version | `StateStore::open_owned` | None |
+| Run exit code | None | Chosen by the CLI's `check` and rewritten by `record_notification_attempt`; exit reasons are mapped in both crates |
+
 ## Panic policy
 
 No panic may be reachable from external data. Every AdGuard response, Pushover
