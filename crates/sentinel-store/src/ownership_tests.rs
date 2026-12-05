@@ -10,11 +10,7 @@ const SOURCE: &str = include_str!("store.rs");
 
 /// State tables, an optional column within them, and their allowed writers.
 const STATE_WRITERS: &[(&str, Option<&str>, &[&str])] = &[
-    (
-        "condition_state",
-        None,
-        &["record_notification_attempt", "upsert_condition_state"],
-    ),
+    ("condition_state", None, &["upsert_condition_state"]),
     (
         "notification_outbox",
         None,
@@ -206,7 +202,7 @@ fn only_the_listed_functions_assign_latch_fields() {
     assert_eq!(
         writers,
         LATCH_FIELD_WRITERS.iter().copied().collect::<BTreeSet<_>>(),
-        "only ConditionState::advance decides latch fields; see ADR 0014",
+        "only ConditionState decides latch fields; see ADR 0014",
     );
 }
 
