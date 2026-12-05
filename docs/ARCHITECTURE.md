@@ -54,18 +54,18 @@ injectable. All project crates forbid unsafe Rust.
 ## State ownership
 
 [ADR 0014](decisions/0014-persisted-state-has-one-owner.md) gives each
-persisted state machine one owner. Known exceptions are listed until removed.
+persisted state machine one owner:
 
-| State | Owner | Known exceptions |
-| --- | --- | --- |
-| Condition latch: lifecycle, counters, episode | `ConditionState::advance` | None |
-| Alert delivery state | `ConditionState`: `advance` and `record_delivery` | None |
-| Notification outbox status | `transition_outbox` | None |
-| Notification attempt outcome | `record_notification_attempt` | No transition table test |
-| Authentication cooldown | `update_runtime_states` | No transition table test |
-| Live or dry-run binding | `commit_run` | None |
-| State schema version | `StateStore::open_owned` | None |
-| Run exit code | `record_notification_attempt`, from the CLI's `initial_exit` | None |
+| State | Owner |
+| --- | --- |
+| Condition latch: lifecycle, counters, episode | `ConditionState::advance` |
+| Alert delivery state | `ConditionState`: `advance` and `record_delivery` |
+| Notification outbox status | `transition_outbox` |
+| Notification attempt outcome | `record_notification_attempt` |
+| Authentication cooldown | `update_runtime_states` |
+| Live or dry-run binding | `commit_run` |
+| State schema version | `StateStore::open_owned` |
+| Run exit code | `record_notification_attempt`, from the CLI's `initial_exit` |
 
 ## Panic policy
 

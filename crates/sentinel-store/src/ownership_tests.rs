@@ -1,8 +1,9 @@
 //! ADR 0014: persisted state changes only through its owner.
 //!
-//! Each list names every function in `store.rs` allowed to write that state,
-//! including the known exceptions in ARCHITECTURE's state registry. A new
-//! writer fails here until the registry and this list change together.
+//! Each list names every function in `store.rs` allowed to write that state:
+//! its owner in ARCHITECTURE's state registry and the functions that create its
+//! records. A new writer fails here until the registry and this list change
+//! together.
 
 use std::collections::{BTreeMap, BTreeSet};
 

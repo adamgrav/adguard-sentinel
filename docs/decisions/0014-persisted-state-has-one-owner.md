@@ -32,7 +32,6 @@ under [MIGRATION](../MIGRATION.md).
 
 ## Enforcement
 
-The [state registry](../ARCHITECTURE.md#state-ownership) lists each machine,
-its owner, and its known exceptions. A store test lists the functions allowed to
-write each state table, so a new writer fails the gate until that list and the
-registry change together. Removing an exception removes it from both.
+The [state registry](../ARCHITECTURE.md#state-ownership) lists each machine and
+its owner. A store test lists the functions allowed to write each state table,
+so a new writer fails the gate until that list and the registry change together.

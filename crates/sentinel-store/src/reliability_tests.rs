@@ -1,11 +1,12 @@
 use rusqlite::{Connection, params};
 use sentinel_core::{
     AlertDeliveryState, ConditionEvaluation, ConditionLifecycle, ConditionTransition, Config,
-    NotificationStatus, OutboxMessage, RunMode, RunReport, TransitionKind,
+    NotificationStatus, OutboxMessage, RunMode, RunReport, TargetReport, TargetStatus,
+    TransitionKind,
 };
 use tempfile::tempdir;
 
-use super::{NotificationAttemptOutcome, StateStore, build_outbox, schema};
+use super::{NotificationAttemptOutcome, StateStore, build_outbox, schema, update_runtime_states};
 
 const START: &str = "2026-01-01T00:00:00Z";
 const CUTOFF: &str = "2025-12-01T00:00:00Z";
@@ -1315,4 +1316,138 @@ fn upstream_samples_round_trip_counts_and_omit_incomplete_targets() {
             .len(),
         1
     );
+}
+
+/// ADR 0014 rule 5: an attempt settles once, from `in_flight` only.
+#[test]
+fn a_notification_attempt_settles_only_from_in_flight() {
+    let outcomes = [
+        (
+            "delivered",
+            NotificationAttemptOutcome::Delivered {
+                http_status: 200,
+                remote_request_id: "synthetic-request".to_owned(),
+            },
+        ),
+        (
+            "retryable",
+            NotificationAttemptOutcome::Retryable {
+                http_status: Some(503),
+                error_class: "synthetic".to_owned(),
+            },
+        ),
+        (
+            "failed",
+            NotificationAttemptOutcome::Failed {
+                http_status: Some(400),
+                remote_request_id: None,
+                error_class: "synthetic".to_owned(),
+            },
+        ),
+        (
+            "unknown",
+            NotificationAttemptOutcome::Unknown {
+                error_class: "synthetic".to_owned(),
+            },
+        ),
+    ];
+    for stored in ["in_flight", "delivered", "retryable", "failed", "unknown"] {
+        for (label, outcome) in &outcomes {
+            let directory = tempdir().expect("tempdir");
+            let mut store =
+                StateStore::open(&directory.path().join("state.sqlite")).expect("store");
+            let outbox = commit(&mut store, "run", 0, vec![evaluation("c", true)]);
+            let attempt = store
+                .begin_notification_attempt(&outbox[0], START, "run")
+                .expect("begin");
+            if stored != "in_flight" {
+                store
+                    .connection
+                    .execute(
+                        "UPDATE notification_attempts SET outcome = ?2, completed_at = ?3 WHERE id = ?1",
+                        params![attempt.id, stored, START],
+                    )
+                    .expect("settle directly");
+            }
+            let result = store.record_notification_attempt(&attempt, START, outcome);
+            let case = format!("{stored} -> {label}");
+            assert_eq!(result.is_ok(), stored == "in_flight", "{case}");
+            let after: String = store
+                .connection
+                .query_row(
+                    "SELECT outcome FROM notification_attempts WHERE id = ?1",
+                    [&attempt.id],
+                    |row| row.get(0),
+                )
+                .expect("outcome");
+            let expected = if stored == "in_flight" {
+                *label
+            } else {
+                stored
+            };
+            assert_eq!(after, expected, "{case}");
+        }
+    }
+}
+
+/// ADR 0014 rule 5: the authentication cooldown for each prior state and target
+/// status.
+#[test]
+fn authentication_cooldown_follows_its_table() {
+    const NOW: i64 = 1_767_225_600;
+    let config: Config = serde_json::from_value(serde_json::json!({
+        "schema_version": 1,
+        "targets": [{"id": "a", "name": "A", "base_url": "http://192.0.2.1"}]
+    }))
+    .expect("config");
+    let retry = i64::try_from(
+        config.condition_profiles[&config.targets[0].condition_profile]
+            .authentication_retry_seconds,
+    )
+    .expect("retry seconds");
+    let earlier = Some((NOW - 10, NOW - 10 + retry));
+    for prior in [None, earlier] {
+        for status in [
+            TargetStatus::Complete,
+            TargetStatus::AuthenticationRejected,
+            TargetStatus::AuthenticationCooldown,
+            TargetStatus::Unavailable,
+            TargetStatus::InvalidResponse,
+            TargetStatus::UnsupportedVersion,
+            TargetStatus::ResponseTooLarge,
+        ] {
+            let expected = match status {
+                TargetStatus::AuthenticationRejected => Some((NOW, NOW + retry)),
+                TargetStatus::Complete => None,
+                _ => prior,
+            };
+            let directory = tempdir().expect("tempdir");
+            let mut store =
+                StateStore::open(&directory.path().join("state.sqlite")).expect("store");
+            if let Some((failed_at, retry_after)) = prior {
+                store
+                    .connection
+                    .execute(
+                        "INSERT INTO target_runtime_state(target_id, auth_failed_at, auth_retry_after) VALUES ('a', ?1, ?2)",
+                        params![failed_at, retry_after],
+                    )
+                    .expect("prior cooldown");
+            }
+            let mut report = empty_report();
+            report.targets = vec![TargetReport::incomplete("a", "A", status, "synthetic", "")];
+            let transaction = store.connection.transaction().expect("transaction");
+            update_runtime_states(&transaction, &report, &config, NOW).expect("update");
+            transaction.commit().expect("commit");
+            let after = store
+                .target_runtime_state("a")
+                .expect("runtime state")
+                .map(|state| {
+                    (
+                        state.auth_failed_at.expect("failure time"),
+                        state.auth_retry_after.expect("retry time"),
+                    )
+                });
+            assert_eq!(after, expected, "{prior:?} {status:?}");
+        }
+    }
 }
