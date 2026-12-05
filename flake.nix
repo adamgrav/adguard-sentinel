@@ -12,10 +12,10 @@
 
   outputs =
     {
-      self,
       nixpkgs,
       rust-overlay,
       crane,
+      ...
     }:
     let
       supportedSystems = [
@@ -33,10 +33,8 @@
             overlays = [ rust-overlay.overlays.default ];
           };
           inherit (pkgs) lib;
-          rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          craneLib = (crane.mkLib pkgs).overrideToolchain (
-            p: p.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml
-          );
+          rustToolchainFor = p: p.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchainFor;
 
           # Only inputs to the build and its tests, so documentation changes
           # reuse earlier results.
@@ -52,7 +50,7 @@
           commonArgs = {
             inherit src;
             pname = "adguard-sentinel";
-            version = "0.6.0";
+            inherit ((lib.importTOML ./Cargo.toml).workspace.package) version;
             strictDeps = true;
           };
           # Dependencies build separately so their store paths change only
@@ -143,13 +141,14 @@
           devShell = pkgs.mkShell {
             packages = [
               pkgs.cargo-deny
-              pkgs.git
               pkgs.just
               pkgs.nixfmt
               pkgs.python3
-              rustToolchain
+              (rustToolchainFor pkgs)
             ];
           };
+
+          formatter = pkgs.nixfmt;
         };
       bySystem = forAllSystems perSystem;
     in
@@ -157,7 +156,6 @@
       packages = builtins.mapAttrs (_: outputs: { default = outputs.package; }) bySystem;
       checks = builtins.mapAttrs (_: outputs: outputs.checks) bySystem;
       devShells = builtins.mapAttrs (_: outputs: { default = outputs.devShell; }) bySystem;
-
-      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
+      formatter = builtins.mapAttrs (_: outputs: outputs.formatter) bySystem;
     };
 }

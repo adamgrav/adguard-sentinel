@@ -33,9 +33,9 @@ The operator's explicit untested-range override is not a support claim.
 1. Finish and date the changelog entry for the planned release. Update any
    configuration, behavior, schema, or support documentation affected. For
    state changes, review migration and rollback acceptance.
-2. Set the release version in the workspace, internal crate requirements, and
-   `flake.nix`, and update the pinned installation examples. Regenerate
-   `Cargo.lock` with Cargo; do not edit it by hand.
+2. Set the release version in the workspace and internal crate requirements,
+   and update the pinned installation examples. Regenerate `Cargo.lock` with
+   Cargo; do not edit it by hand.
 3. Run `nix develop -c just check`. Review the diff and any deployment acceptance
    needed for changed runtime or installation behavior.
 4. After the release changes are merged, verify that CI passes on that `main`
