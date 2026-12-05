@@ -18,11 +18,11 @@ const STATE_WRITERS: &[(&str, Option<&str>, &[&str])] = &[
     (
         "notification_outbox",
         None,
+        // `insert_outbox` and a cancellation's replacement create records.
         &[
-            "begin_notification_attempt",
             "cancel_unsent_condition",
             "insert_outbox",
-            "record_notification_attempt",
+            "transition_outbox",
         ],
     ),
     (
