@@ -59,7 +59,7 @@ persisted state machine one owner. Known exceptions are listed until removed.
 | State | Owner | Known exceptions |
 | --- | --- | --- |
 | Condition latch: lifecycle, counters, episode | `ConditionState::advance` | None |
-| Alert delivery state | `ConditionState::advance` | `record_notification_attempt` writes delivery results |
+| Alert delivery state | `ConditionState`: `advance` and `record_delivery` | None |
 | Notification outbox status | `transition_outbox` | None |
 | Notification attempt outcome | `record_notification_attempt` | No transition table test |
 | Authentication cooldown | `update_runtime_states` | No transition table test |

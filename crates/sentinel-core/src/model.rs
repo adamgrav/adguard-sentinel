@@ -308,6 +308,20 @@ pub enum AlertDeliveryState {
     Resolved,
 }
 
+impl AlertDeliveryState {
+    /// The delivery state a settled notification result means for its
+    /// episode, or `None` for a result that leaves it unchanged.
+    pub fn for_result(transition: TransitionKind, status: NotificationStatus) -> Option<Self> {
+        match (status, transition) {
+            (NotificationStatus::Delivered, TransitionKind::Alert) => Some(Self::Delivered),
+            (NotificationStatus::Delivered, TransitionKind::Resolution) => Some(Self::Resolved),
+            (NotificationStatus::Failed, _) => Some(Self::Failed),
+            (NotificationStatus::Unknown, _) => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
+
 /// The stored fields of a [`ConditionState`].
 #[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -327,9 +341,10 @@ pub struct ConditionRecord {
     pub episode_id: Option<String>,
 }
 
-/// A condition's persisted latch. Only [`ConditionState::advance`] decides its
-/// transitions (ADR 0014). Storage reads it through [`ConditionState::record`]
-/// and restores it with [`ConditionState::restore`].
+/// A condition's persisted latch. Only [`ConditionState::advance`] and
+/// [`ConditionState::record_delivery`] change it (ADR 0014). Storage reads it
+/// through [`ConditionState::record`] and restores it with
+/// [`ConditionState::restore`].
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(transparent)]
 pub struct ConditionState {
@@ -464,6 +479,24 @@ impl ConditionState {
         }
         self.copy_to(evaluation);
         step
+    }
+
+    /// Records a notification result for `episode`. A result for an earlier
+    /// episode is late and changes nothing. Returns whether the state changed.
+    pub fn record_delivery(
+        &mut self,
+        episode: &str,
+        transition: TransitionKind,
+        status: NotificationStatus,
+    ) -> bool {
+        let Some(delivery) = AlertDeliveryState::for_result(transition, status) else {
+            return false;
+        };
+        if self.record.episode_id.as_deref() != Some(episode) {
+            return false;
+        }
+        self.record.alert_delivery_state = delivery;
+        true
     }
 
     fn copy_to(&self, evaluation: &mut ConditionEvaluation) {
@@ -866,6 +899,63 @@ mod latch_table {
                             );
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn delivery_results_follow_their_table() {
+        use super::NotificationStatus as N;
+        const SETS: &[(T, N, D)] = &[
+            (T::Alert, N::Delivered, D::Delivered),
+            (T::Resolution, N::Delivered, D::Resolved),
+            (T::Alert, N::Failed, D::Failed),
+            (T::Resolution, N::Failed, D::Failed),
+            (T::Alert, N::Unknown, D::Unknown),
+            (T::Resolution, N::Unknown, D::Unknown),
+        ];
+        let statuses = [
+            N::Pending,
+            N::InFlight,
+            N::Suppressed,
+            N::Delivered,
+            N::Retryable,
+            N::Failed,
+            N::Unknown,
+            N::Cancelled,
+        ];
+        for transition in [T::Alert, T::Resolution] {
+            for status in statuses {
+                let sets = SETS
+                    .iter()
+                    .find(|(kind, result, _)| *kind == transition && *result == status)
+                    .map(|(_, _, delivery)| *delivery);
+                for same_episode in [false, true] {
+                    let mut state = ConditionState::restore(ConditionRecord {
+                        id: "c".to_owned(),
+                        target_id: None,
+                        kind: "c".to_owned(),
+                        severity: Severity::Warning,
+                        lifecycle: L::Firing,
+                        first_observed_at: None,
+                        last_observed_at: None,
+                        consecutive_active: 0,
+                        consecutive_clear: 0,
+                        alert_delivery_state: D::Pending,
+                        last_transition_run: None,
+                        episode_id: Some("current".to_owned()),
+                    });
+                    let episode = if same_episode { "current" } else { "earlier" };
+                    let changed = state.record_delivery(episode, transition, status);
+                    let applied = sets.filter(|_| same_episode);
+                    let case = format!("{transition:?} {status:?} same_episode={same_episode}");
+                    assert_eq!(changed, applied.is_some(), "{case}");
+                    assert_eq!(
+                        state.record().alert_delivery_state,
+                        applied.unwrap_or(D::Pending),
+                        "{case}",
+                    );
                 }
             }
         }

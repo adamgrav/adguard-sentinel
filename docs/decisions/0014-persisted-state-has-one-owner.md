@@ -12,8 +12,8 @@ split between the core crate and the store's `commit_run`.
 
 ## Decision
 
-1. Every persisted state value has one owner: the function that decides its
-   transitions. Other code supplies inputs and carries out the effects the
+1. Every persisted state value has one owner: the function, or the type whose
+   methods, decide its transitions. Other code supplies inputs and carries out the effects the
    owner returns. Persistence code stores the value the owner produced and
    never chooses one. Creating a record in its initial state is not a
    transition.

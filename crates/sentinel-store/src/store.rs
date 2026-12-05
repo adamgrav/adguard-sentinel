@@ -414,7 +414,7 @@ impl StateStore {
         let mut transitions = Vec::new();
         let mut states = Vec::new();
         for evaluation in &mut candidate.evaluations {
-            let mut state = load_condition_state(&transaction, evaluation)?
+            let mut state = load_condition_state(&transaction, &evaluation.id)?
                 .unwrap_or_else(|| ConditionState::from_evaluation(evaluation));
             let step = state.advance(
                 evaluation,
@@ -759,21 +759,13 @@ impl StateStore {
                 error_class: error_class.as_deref(),
             },
         )?;
-        let delivery_state = match status {
-            NotificationStatus::Delivered if message.transition == TransitionKind::Alert => {
-                Some(AlertDeliveryState::Delivered)
-            }
-            NotificationStatus::Delivered => Some(AlertDeliveryState::Resolved),
-            NotificationStatus::Failed => Some(AlertDeliveryState::Failed),
-            NotificationStatus::Unknown => Some(AlertDeliveryState::Unknown),
-            _ => None,
-        };
-        if let Some(delivery_state) = delivery_state {
+        if let Some(delivery_state) = AlertDeliveryState::for_result(message.transition, status) {
             for (condition_id, episode, _) in notification_members(&transaction, &message.id)? {
-                transaction.execute(
-                    "UPDATE condition_state SET alert_delivery_state = ?3 WHERE condition_id = ?1 AND episode_id = ?2",
-                    params![condition_id, episode, encode(delivery_state)?],
-                )?;
+                if let Some(mut state) = load_condition_state(&transaction, &condition_id)?
+                    && state.record_delivery(&episode, message.transition, status)
+                {
+                    upsert_condition_state(&transaction, &state)?;
+                }
                 refresh_evaluation(
                     &transaction,
                     &message.run_id,
@@ -1365,7 +1357,7 @@ fn insert_outbox(
 
 fn load_condition_state(
     transaction: &Transaction<'_>,
-    evaluation: &ConditionEvaluation,
+    condition_id: &str,
 ) -> Result<Option<ConditionState>, StoreError> {
     transaction
         .query_row(
@@ -1373,7 +1365,7 @@ fn load_condition_state(
                     last_observed_at, active_count, clear_count, alert_delivery_state,
                     last_transition_run, episode_id
              FROM condition_state WHERE condition_id = ?1",
-            [&evaluation.id],
+            [condition_id],
             |row| {
                 Ok((
                     row.get::<_, Option<String>>(0)?,
@@ -1393,7 +1385,7 @@ fn load_condition_state(
         .optional()?
         .map(|row| {
             Ok(ConditionState::restore(ConditionRecord {
-                id: evaluation.id.clone(),
+                id: condition_id.to_owned(),
                 target_id: row.0,
                 kind: row.1,
                 severity: decode(&row.2)?,
