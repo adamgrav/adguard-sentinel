@@ -1119,6 +1119,23 @@ fn behavioral_evaluations(
 /// group or its current observation is incomplete: an incomplete reading has no
 /// counter to difference against, and under ADR 0011 a condition that stops
 /// being produced retains its latch rather than resolving.
+/// Whether a behavioral baseline has both the configured history age and the
+/// configured count of same-hour windows. Readiness counts the windows a
+/// comparison can actually use, not the raw readings behind them: a resolver
+/// whose counter resets between every run has readings and no windows, and
+/// reporting that as ready would contradict its conditions, which would all be
+/// learning.
+fn baseline_ready(
+    config: &BehavioralBaselineConfig,
+    oldest_reading: Option<i64>,
+    now_unix_seconds: i64,
+    same_hour_windows: usize,
+) -> bool {
+    oldest_reading.is_some_and(|oldest| {
+        now_unix_seconds.saturating_sub(oldest) >= i64::from(config.learning_days) * 86_400
+    }) && same_hour_windows >= config.minimum_same_hour_samples
+}
+
 pub fn evaluate_target_behavior(
     config: &BehavioralBaselineConfig,
     profile: &ConditionProfile,
@@ -1161,10 +1178,12 @@ pub fn evaluate_target_behavior(
             local_hour,
         )
     });
-    let baseline_ready = mine.first().is_some_and(|oldest| {
-        now_unix_seconds.saturating_sub(oldest.timestamp)
-            >= i64::from(config.learning_days) * 86_400
-    });
+    let baseline_ready = baseline_ready(
+        config,
+        mine.first().map(|oldest| oldest.timestamp),
+        now_unix_seconds,
+        history.len(),
+    );
     behavioral_evaluations(
         &BehavioralSubject::target(&report.id, &report.name),
         profile,
@@ -1236,12 +1255,12 @@ pub fn evaluate_aggregate(
             window_between(pair[0], pair[1], hour)
         })
         .collect();
-    // Readiness counts the windows a comparison can actually use, not the raw
-    // readings behind them. A resolver whose counter resets between every run
-    // has readings and no windows, and reporting that as ready would contradict
-    // the conditions, which would all be learning.
-    let baseline_ready = baseline_age_seconds >= i64::from(config.learning_days) * 86_400
-        && history.len() >= config.minimum_same_hour_samples;
+    let baseline_ready = baseline_ready(
+        config,
+        readings.first().map(|(oldest, _, _)| *oldest),
+        now_unix_seconds,
+        history.len(),
+    );
     let mut resolver_query_share = BTreeMap::new();
     let mut top_client_share = BTreeMap::new();
     for report in &members {
@@ -2929,6 +2948,41 @@ mod tests {
         for evaluation in &aggregate.evaluations {
             assert_eq!(evaluation.outcome, EvaluationOutcome::NotEvaluated);
             assert_eq!(evaluation.reason, "baseline_learning");
+        }
+    }
+
+    #[test]
+    fn target_readiness_counts_windows_rather_than_readings() {
+        // The per-target twin of the group rule: old-enough readings whose every
+        // pair spans a counter reset yield no window, so the target is learning.
+        let mut samples = Vec::new();
+        for day in 0..8i64 {
+            for slot in 1..=12i64 {
+                samples.push(TargetSample {
+                    run_id: format!("run-{day}-{slot}"),
+                    target_id: "a".to_owned(),
+                    timestamp: HOUR_NINE - day * 86_400 - slot * 300,
+                    queries: u64::try_from(slot).expect("slot") * 1_000,
+                    blocked: u64::try_from(slot).expect("slot") * 100,
+                });
+            }
+        }
+        samples.sort_by_key(|sample| sample.timestamp);
+        let evaluations = evaluate_target_behavior(
+            &behavioral_config(),
+            &profile(),
+            &target("a", 5_000, 500),
+            &samples,
+            HOUR_NINE,
+            9,
+        );
+        assert_eq!(evaluations.len(), 3);
+        for evaluation in &evaluations {
+            assert_eq!(evaluation.reason, "baseline_learning");
+            assert_eq!(
+                evaluation.observed["baseline_ready"], false,
+                "readings without windows are not a usable baseline",
+            );
         }
     }
 
