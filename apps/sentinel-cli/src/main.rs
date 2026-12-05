@@ -431,13 +431,6 @@ async fn check_with_sink(
     let fail_on_match = evaluations.iter().any(|evaluation| {
         evaluation.outcome == EvaluationOutcome::Active && fail_on.matches(evaluation.severity)
     });
-    let initial_exit = if recovered_delivery_failure {
-        4
-    } else if health_met {
-        u8::from(fail_on_match)
-    } else {
-        3
-    };
     let mut report = RunReport {
         schema_version: REPORT_SCHEMA_VERSION,
         run_id: Uuid::new_v4().to_string(),
@@ -469,10 +462,11 @@ async fn check_with_sink(
             met: health_met,
             issues: health_issues,
         },
-        exit: ExitReport {
-            code: initial_exit,
-            reason: exit_reason(initial_exit).to_owned(),
-        },
+        exit: ExitReport::for_code(initial_exit(
+            recovered_delivery_failure,
+            health_met,
+            fail_on_match,
+        )),
     };
     let retention_cutoff = Timestamp::new(cutoff_unix_seconds, 0)
         .map_err(|error| CommandError::state(anyhow!(error)))?
@@ -492,7 +486,6 @@ async fn check_with_sink(
         )
         .map_err(CommandError::state)?;
 
-    let mut notification_failed = recovered_delivery_failure;
     if !suppress_notifications {
         let pending = store
             .pending_outbox(&clock.now().to_string())
@@ -508,36 +501,29 @@ async fn check_with_sink(
                     .map_err(CommandError::state)?;
                 let outcome = pushover.send(&attempt.message).await;
                 let attempt_completed = clock.now().to_string();
-                let attempt_report = store
+                // The store records an unconfirmed result's exit code with it.
+                store
                     .record_notification_attempt(&attempt, &attempt_completed, &outcome)
                     .map_err(CommandError::state)?;
-                if let Some(current) = report
-                    .notifications
-                    .iter_mut()
-                    .find(|current| current.id == attempt_report.id)
-                {
-                    *current = attempt_report.clone();
-                }
-
                 if !matches!(outcome, NotificationAttemptOutcome::Delivered { .. }) {
-                    notification_failed = true;
                     break;
                 }
             }
         }
     }
-    if notification_failed {
-        report.exit = ExitReport {
-            code: 4,
-            reason: exit_reason(4).to_owned(),
-        };
-    }
     store
         .refresh_run_delivery(&report.run_id)
         .map_err(CommandError::state)?;
     let persisted = store.load_reports(1, None).map_err(CommandError::state)?;
+    let code = persisted
+        .first()
+        .filter(|latest| latest.run_id == report.run_id)
+        .map(|latest| latest.exit.code)
+        .ok_or_else(|| {
+            CommandError::state(anyhow!("the committed run is not the latest stored report"))
+        })?;
     output_reports(&persisted, format).map_err(CommandError::invocation)?;
-    Ok(report.exit.code)
+    Ok(code)
 }
 
 fn report(
@@ -719,6 +705,19 @@ fn baseline_profile<'config>(
         .ok_or_else(|| anyhow!("behavioral target condition profile is missing"))
 }
 
+/// A completed check's exit code before delivery. Unconfirmed earlier delivery
+/// outranks an unmet health minimum, which outranks a `--fail-on` match.
+/// Delivery in this run can only raise it to 4, in the store.
+fn initial_exit(recovered_delivery_failure: bool, health_met: bool, fail_on_match: bool) -> u8 {
+    if recovered_delivery_failure {
+        4
+    } else if health_met {
+        u8::from(fail_on_match)
+    } else {
+        3
+    }
+}
+
 impl FailOn {
     fn matches(self, severity: Severity) -> bool {
         match self {
@@ -727,18 +726,6 @@ impl FailOn {
             Self::Error => severity >= Severity::Error,
             Self::Critical => severity >= Severity::Critical,
         }
-    }
-}
-
-fn exit_reason(code: u8) -> &'static str {
-    match code {
-        0 => "observation completed",
-        1 => "finding met fail-on threshold",
-        2 => "invocation or configuration error",
-        3 => "minimum complete target count was not met",
-        4 => "notification delivery was not confirmed",
-        5 => "state persistence failed",
-        _ => "reserved exit code",
     }
 }
 
@@ -2152,19 +2139,23 @@ minimum_same_hour_samples = 36
     }
 
     #[test]
-    fn every_documented_exit_code_has_a_distinct_reason() {
-        let reasons: Vec<&str> = (0..=5).map(super::exit_reason).collect();
-        assert_eq!(
-            reasons,
-            [
-                "observation completed",
-                "finding met fail-on threshold",
-                "invocation or configuration error",
-                "minimum complete target count was not met",
-                "notification delivery was not confirmed",
-                "state persistence failed",
-            ]
-        );
-        assert_eq!(super::exit_reason(6), "reserved exit code");
+    fn exit_arbitration_follows_its_precedence() {
+        for recovered in [false, true] {
+            for health_met in [false, true] {
+                for fail_on_match in [false, true] {
+                    let expected = match (recovered, health_met, fail_on_match) {
+                        (true, _, _) => 4,
+                        (false, false, _) => 3,
+                        (false, true, true) => 1,
+                        (false, true, false) => 0,
+                    };
+                    assert_eq!(
+                        super::initial_exit(recovered, health_met, fail_on_match),
+                        expected,
+                        "recovered={recovered} health_met={health_met} fail_on={fail_on_match}",
+                    );
+                }
+            }
+        }
     }
 }

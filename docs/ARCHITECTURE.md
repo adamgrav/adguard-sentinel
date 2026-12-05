@@ -65,7 +65,7 @@ persisted state machine one owner. Known exceptions are listed until removed.
 | Authentication cooldown | `update_runtime_states` | No transition table test |
 | Live or dry-run binding | `commit_run` | None |
 | State schema version | `StateStore::open_owned` | None |
-| Run exit code | None | Chosen by the CLI's `check` and rewritten by `record_notification_attempt`; exit reasons are mapped in both crates |
+| Run exit code | `record_notification_attempt`, from the CLI's `initial_exit` | None |
 
 ## Panic policy
 
