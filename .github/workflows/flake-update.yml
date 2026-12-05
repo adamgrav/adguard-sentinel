@@ -1,0 +1,68 @@
+name: Flake update
+
+# Dependabot does not update flake inputs, so this opens the equivalent monthly
+# pull request. Pushes and pull requests made with the workflow token do not
+# start other workflows, so the job dispatches CI on the branch itself.
+on:
+  schedule:
+    - cron: "23 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flake-update
+
+jobs:
+  update:
+    name: Update flake.lock
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: deps/flake-update
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Keeps the token so the job can push the update branch.
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          enable_kvm: false
+          install_url: https://releases.nixos.org/nix/nix-2.35.1/install
+          set_as_trusted_user: false
+
+      - name: Update flake inputs
+        run: nix flake update 2>&1 | tee "$RUNNER_TEMP/update.log"
+
+      - name: Open or refresh the pull request
+        run: |
+          if git diff --quiet -- flake.lock; then
+            echo "flake.lock is current"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --create "$BRANCH"
+          git commit --quiet --message "deps: update flake inputs" -- flake.lock
+          git push --force origin "$BRANCH"
+          {
+            echo "## Changes"
+            echo
+            echo '```text'
+            grep -E "^(• Updated input|    '|  → ')" "$RUNNER_TEMP/update.log"
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          if [ "$(gh pr view "$BRANCH" --json state --jq .state 2>/dev/null)" = OPEN ]; then
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --base main --head "$BRANCH" \
+              --title "deps: update flake inputs" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          gh workflow run ci.yml --ref "$BRANCH"
