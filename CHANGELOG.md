@@ -9,6 +9,13 @@ Notable changes to AdGuard Sentinel. The format follows
 
 - Source builds require Rust 1.100.1.
 
+### Fixed
+
+- A per-target behavioral condition's `observed.baseline_ready` now also
+  requires the configured count of same-hour windows, matching the group
+  aggregate. It previously checked history age only and could read `true` on a
+  condition reported as `baseline_learning`. Outcomes are unchanged.
+
 ## 0.6.0 — 2026-12-04
 
 ### Upgrade
