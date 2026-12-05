@@ -7,8 +7,8 @@ Status: accepted.
 Several persisted state machines change state from more than one place, so no
 single function shows which transitions are legal. Duplicated logic has
 already drifted: per-target baseline readiness checked history age while the
-group rule also counted windows, and the condition latch's transitions are
-split between `advance_condition` and `commit_run`.
+group rule also counted windows, and the condition latch's transitions were
+split between the core crate and the store's `commit_run`.
 
 ## Decision
 

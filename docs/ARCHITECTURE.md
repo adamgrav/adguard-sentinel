@@ -58,8 +58,8 @@ persisted state machine one owner. Known exceptions are listed until removed.
 
 | State | Owner | Known exceptions |
 | --- | --- | --- |
-| Condition latch: lifecycle, counters, episode | `advance_condition` | `commit_run` cancels unsent notifications and resets an undelivered alert's delivery state; no transition table test |
-| Alert delivery state | `advance_condition` | `record_notification_attempt` writes delivery results |
+| Condition latch: lifecycle, counters, episode | `ConditionState::advance` | None |
+| Alert delivery state | `ConditionState::advance` | `record_notification_attempt` writes delivery results |
 | Notification outbox status | None | Written by `insert_outbox`, `begin_notification_attempt`, `record_notification_attempt`, and `cancel_unsent_condition`; no transition table test |
 | Notification attempt outcome | `record_notification_attempt` | No transition table test |
 | Authentication cooldown | `update_runtime_states` | No transition table test |

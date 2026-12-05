@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use sentinel_core::{
-    AggregateObservation, AlertDeliveryState, ConditionEvaluation, ConditionLifecycle,
-    ConditionState, ConditionTransition, Config, DeliveryAction, DeliveryActivity, DnsObservation,
-    ExitReport, FilterObservation, Finding, NotificationReport, NotificationStatus,
-    OperationalObservation, OutboxMessage, RewriteObservation, RunHealth, RunReport, TargetReport,
+    AggregateObservation, AlertDeliveryState, ConditionEvaluation, ConditionRecord, ConditionState,
+    ConditionTransition, Config, DeliveryAction, DeliveryActivity, DnsObservation, ExitReport,
+    FilterObservation, Finding, NotificationReport, NotificationStatus, OperationalObservation,
+    OutboxCancellation, OutboxMessage, RewriteObservation, RunHealth, RunReport, TargetReport,
     TargetRuntimeState, TargetSample, TargetStatus, TransitionKind, UpstreamCounter,
-    UpstreamObservation, UpstreamSample, advance_condition,
+    UpstreamObservation, UpstreamSample,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -416,30 +416,26 @@ impl StateStore {
         for evaluation in &mut candidate.evaluations {
             let mut state = load_condition_state(&transaction, evaluation)?
                 .unwrap_or_else(|| ConditionState::from_evaluation(evaluation));
-            let previous_delivery = state.alert_delivery_state;
-            let previous_lifecycle = state.lifecycle;
-            if evaluation.outcome == sentinel_core::EvaluationOutcome::Active
-                && previous_lifecycle == ConditionLifecycle::Clear
-            {
-                cancel_unsent_condition(&transaction, &evaluation.id, None)?;
-            }
-            let transition = advance_condition(
-                &mut state,
+            let step = state.advance(
                 evaluation,
                 &candidate.completed_at,
                 &candidate.run_id,
                 suppress_notifications,
             );
-            if evaluation.outcome == sentinel_core::EvaluationOutcome::Clear
-                && state.lifecycle == ConditionLifecycle::Clear
-                && previous_lifecycle != ConditionLifecycle::Clear
-                && previous_delivery == AlertDeliveryState::Pending
-            {
-                cancel_unsent_condition(&transaction, &evaluation.id, Some(TransitionKind::Alert))?;
-                state.alert_delivery_state = AlertDeliveryState::Never;
-                evaluation.notification_state = AlertDeliveryState::Never;
+            match step.cancel {
+                Some(OutboxCancellation::AllUnsent) => {
+                    cancel_unsent_condition(&transaction, &evaluation.id, None)?;
+                }
+                Some(OutboxCancellation::UnsentAlerts) => {
+                    cancel_unsent_condition(
+                        &transaction,
+                        &evaluation.id,
+                        Some(TransitionKind::Alert),
+                    )?;
+                }
+                None => {}
             }
-            if let Some(transition) = transition {
+            if let Some(transition) = step.transition {
                 transitions.push(transition);
             }
             states.push(state);
@@ -1409,7 +1405,7 @@ fn load_condition_state(
         )
         .optional()?
         .map(|row| {
-            Ok(ConditionState {
+            Ok(ConditionState::restore(ConditionRecord {
                 id: evaluation.id.clone(),
                 target_id: row.0,
                 kind: row.1,
@@ -1424,7 +1420,7 @@ fn load_condition_state(
                 alert_delivery_state: decode(&row.8)?,
                 last_transition_run: row.9,
                 episode_id: row.10,
-            })
+            }))
         })
         .transpose()
 }
@@ -1433,6 +1429,7 @@ pub(crate) fn upsert_condition_state(
     transaction: &Transaction<'_>,
     state: &ConditionState,
 ) -> Result<(), StoreError> {
+    let state = state.record();
     transaction.execute(
         "INSERT INTO condition_state(
            condition_id, target_id, kind, severity, lifecycle, first_observed_at,

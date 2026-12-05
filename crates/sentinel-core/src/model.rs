@@ -308,9 +308,10 @@ pub enum AlertDeliveryState {
     Resolved,
 }
 
-#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+/// The stored fields of a [`ConditionState`].
+#[derive(Clone, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct ConditionState {
+pub struct ConditionRecord {
     pub id: String,
     pub target_id: Option<String>,
     pub kind: String,
@@ -326,9 +327,35 @@ pub struct ConditionState {
     pub episode_id: Option<String>,
 }
 
+/// A condition's persisted latch. Only [`ConditionState::advance`] decides its
+/// transitions (ADR 0014). Storage reads it through [`ConditionState::record`]
+/// and restores it with [`ConditionState::restore`].
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(transparent)]
+pub struct ConditionState {
+    record: ConditionRecord,
+}
+
+/// Unsent notifications a latch step makes obsolete.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OutboxCancellation {
+    /// A new episode began, so every unsent notification of the previous one
+    /// is obsolete.
+    AllUnsent,
+    /// The episode recovered before its alert was delivered.
+    UnsentAlerts,
+}
+
+/// The effects of one latch step, for the store to carry out.
+#[derive(Clone, Debug, Default)]
+pub struct LatchStep {
+    pub transition: Option<ConditionTransition>,
+    pub cancel: Option<OutboxCancellation>,
+}
+
 impl ConditionState {
     pub fn from_evaluation(evaluation: &ConditionEvaluation) -> Self {
-        Self {
+        Self::restore(ConditionRecord {
             id: evaluation.id.clone(),
             target_id: evaluation.target_id.clone(),
             kind: evaluation.kind.clone(),
@@ -341,7 +368,113 @@ impl ConditionState {
             alert_delivery_state: AlertDeliveryState::Never,
             last_transition_run: None,
             episode_id: None,
+        })
+    }
+
+    /// Restores a latch exactly as storage recorded it.
+    pub fn restore(record: ConditionRecord) -> Self {
+        Self { record }
+    }
+
+    pub fn record(&self) -> &ConditionRecord {
+        &self.record
+    }
+
+    /// Advances the latch by one evaluation and copies the result into it.
+    pub fn advance(
+        &mut self,
+        evaluation: &mut ConditionEvaluation,
+        observed_at: &str,
+        run_id: &str,
+        suppress_notifications: bool,
+    ) -> LatchStep {
+        let state = &mut self.record;
+        let previous_lifecycle = state.lifecycle;
+        let previous_delivery = state.alert_delivery_state;
+        state.kind.clone_from(&evaluation.kind);
+        state.severity = evaluation.severity;
+        if evaluation.outcome == EvaluationOutcome::NotEvaluated {
+            self.copy_to(evaluation);
+            return LatchStep::default();
         }
+        state.last_observed_at = Some(observed_at.to_owned());
+        let mut step = LatchStep::default();
+        match evaluation.outcome {
+            EvaluationOutcome::Active => {
+                if state.lifecycle == ConditionLifecycle::Clear {
+                    state.episode_id = Some(run_id.to_owned());
+                    state.alert_delivery_state = AlertDeliveryState::Never;
+                    step.cancel = Some(OutboxCancellation::AllUnsent);
+                }
+                state.consecutive_clear = 0;
+                state.consecutive_active = state.consecutive_active.saturating_add(1);
+                if state.first_observed_at.is_none() {
+                    state.first_observed_at = Some(observed_at.to_owned());
+                }
+                if state.lifecycle != ConditionLifecycle::Firing
+                    && state.consecutive_active >= evaluation.sustain_runs
+                {
+                    state.lifecycle = ConditionLifecycle::Firing;
+                    state.last_transition_run = Some(run_id.to_owned());
+                    state.alert_delivery_state = if suppress_notifications {
+                        AlertDeliveryState::Suppressed
+                    } else {
+                        AlertDeliveryState::Pending
+                    };
+                    step.transition = Some(ConditionTransition {
+                        condition_id: evaluation.id.clone(),
+                        kind: TransitionKind::Alert,
+                        summary: evaluation.summary.clone(),
+                    });
+                } else if state.lifecycle == ConditionLifecycle::Clear {
+                    state.lifecycle = ConditionLifecycle::Pending;
+                }
+            }
+            EvaluationOutcome::Clear => {
+                state.consecutive_active = 0;
+                state.consecutive_clear = state.consecutive_clear.saturating_add(1);
+                if state.consecutive_clear >= evaluation.recovery_runs {
+                    state.lifecycle = ConditionLifecycle::Clear;
+                    state.first_observed_at = None;
+                    if previous_lifecycle == ConditionLifecycle::Firing
+                        && (previous_delivery == AlertDeliveryState::Delivered
+                            || (suppress_notifications
+                                && previous_delivery == AlertDeliveryState::Suppressed))
+                    {
+                        state.last_transition_run = Some(run_id.to_owned());
+                        state.alert_delivery_state = if suppress_notifications {
+                            AlertDeliveryState::Suppressed
+                        } else {
+                            AlertDeliveryState::Pending
+                        };
+                        step.transition = Some(ConditionTransition {
+                            condition_id: evaluation.id.clone(),
+                            kind: TransitionKind::Resolution,
+                            summary: evaluation.summary.clone(),
+                        });
+                    } else if previous_lifecycle != ConditionLifecycle::Clear
+                        && previous_delivery == AlertDeliveryState::Pending
+                    {
+                        state.alert_delivery_state = AlertDeliveryState::Never;
+                        step.cancel = Some(OutboxCancellation::UnsentAlerts);
+                    }
+                }
+            }
+            EvaluationOutcome::NotEvaluated => {}
+        }
+        self.copy_to(evaluation);
+        step
+    }
+
+    fn copy_to(&self, evaluation: &mut ConditionEvaluation) {
+        let state = &self.record;
+        evaluation.consecutive_active = state.consecutive_active;
+        evaluation.consecutive_clear = state.consecutive_clear;
+        evaluation.lifecycle = state.lifecycle;
+        evaluation.notification_state = state.alert_delivery_state;
+        evaluation
+            .first_observed_at
+            .clone_from(&state.first_observed_at);
     }
 }
 
@@ -582,5 +715,144 @@ mod tests {
 
         assert_eq!(again.reason, "matches_policy");
         assert_eq!(again.consecutive_clear, 3);
+    }
+}
+
+/// ADR 0014 rule 5: the latch's transition table, checked for every lifecycle,
+/// delivery state, outcome, threshold position, and suppression setting.
+#[cfg(test)]
+mod latch_table {
+    use serde_json::json;
+
+    use super::{
+        AlertDeliveryState as D, ConditionEvaluation, ConditionLifecycle as L, ConditionRecord,
+        ConditionState, EvaluationOutcome as O, OutboxCancellation as C, Severity,
+        TransitionKind as T,
+    };
+
+    const SUSTAIN: u32 = 2;
+    const RECOVERY: u32 = 2;
+
+    /// The documented next lifecycle, delivery state, transition, and
+    /// cancellation for one step.
+    fn expected(
+        lifecycle: L,
+        delivery: D,
+        outcome: O,
+        reaches_threshold: bool,
+        suppress: bool,
+    ) -> (L, D, Option<T>, Option<C>) {
+        let announced = if suppress { D::Suppressed } else { D::Pending };
+        match (outcome, lifecycle) {
+            // A new episode voids the previous one's unsent notifications.
+            (O::Active, L::Clear) if reaches_threshold => {
+                (L::Firing, announced, Some(T::Alert), Some(C::AllUnsent))
+            }
+            (O::Active, L::Clear) => (L::Pending, D::Never, None, Some(C::AllUnsent)),
+            (O::Active, L::Pending) if reaches_threshold => {
+                (L::Firing, announced, Some(T::Alert), None)
+            }
+            (O::Active | O::NotEvaluated, _) => (lifecycle, delivery, None, None),
+            (O::Clear, _) if !reaches_threshold => (lifecycle, delivery, None, None),
+            // Only a confirmed (or, when suppressed, simulated) alert resolves.
+            (O::Clear, L::Firing)
+                if delivery == D::Delivered || (suppress && delivery == D::Suppressed) =>
+            {
+                (L::Clear, announced, Some(T::Resolution), None)
+            }
+            // Recovering before the alert went out cancels it unsent.
+            (O::Clear, L::Pending | L::Firing) if delivery == D::Pending => {
+                (L::Clear, D::Never, None, Some(C::UnsentAlerts))
+            }
+            (O::Clear, _) => (L::Clear, delivery, None, None),
+        }
+    }
+
+    #[test]
+    fn every_step_follows_the_transition_table() {
+        for lifecycle in [L::Clear, L::Pending, L::Firing] {
+            for delivery in [
+                D::Never,
+                D::Pending,
+                D::Delivered,
+                D::Suppressed,
+                D::Failed,
+                D::Unknown,
+                D::Resolved,
+            ] {
+                for outcome in [O::Active, O::Clear, O::NotEvaluated] {
+                    for reaches_threshold in [false, true] {
+                        for suppress in [false, true] {
+                            let prior = u32::from(reaches_threshold);
+                            let mut state = ConditionState::restore(ConditionRecord {
+                                id: "c".to_owned(),
+                                target_id: None,
+                                kind: "c".to_owned(),
+                                severity: Severity::Warning,
+                                lifecycle,
+                                first_observed_at: None,
+                                last_observed_at: None,
+                                consecutive_active: prior,
+                                consecutive_clear: prior,
+                                alert_delivery_state: delivery,
+                                last_transition_run: None,
+                                episode_id: Some("previous".to_owned()),
+                            });
+                            let mut evaluation = evaluation(outcome);
+                            let step = state.advance(&mut evaluation, "t", "run", suppress);
+                            let record = state.record();
+                            let case = format!(
+                                "{lifecycle:?} {delivery:?} {outcome:?} \
+                                 threshold={reaches_threshold} suppress={suppress}"
+                            );
+                            assert_eq!(
+                                (
+                                    record.lifecycle,
+                                    record.alert_delivery_state,
+                                    step.transition.map(|transition| transition.kind),
+                                    step.cancel,
+                                ),
+                                expected(lifecycle, delivery, outcome, reaches_threshold, suppress),
+                                "{case}",
+                            );
+                            assert_eq!(evaluation.lifecycle, record.lifecycle, "{case}");
+                            assert_eq!(
+                                evaluation.notification_state, record.alert_delivery_state,
+                                "{case}",
+                            );
+                            let new_episode = outcome == O::Active && lifecycle == L::Clear;
+                            assert_eq!(
+                                record.episode_id.as_deref(),
+                                Some(if new_episode { "run" } else { "previous" }),
+                                "{case}",
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn evaluation(outcome: O) -> ConditionEvaluation {
+        ConditionEvaluation {
+            id: "c".to_owned(),
+            target_id: None,
+            kind: "c".to_owned(),
+            reason: "fixture".to_owned(),
+            severity: Severity::Warning,
+            outcome,
+            summary: "c".to_owned(),
+            expected: json!(null),
+            observed: json!(null),
+            evidence_source: "fixture".to_owned(),
+            observation_complete: true,
+            sustain_runs: SUSTAIN,
+            recovery_runs: RECOVERY,
+            consecutive_active: 0,
+            consecutive_clear: 0,
+            lifecycle: L::Clear,
+            notification_state: D::Never,
+            first_observed_at: None,
+        }
     }
 }
