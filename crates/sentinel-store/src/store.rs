@@ -955,10 +955,7 @@ impl StateStore {
                 issues: serde_json::from_str(&health_issues_json)
                     .map_err(|error| StoreError::InvalidData(error.to_string()))?,
             },
-            exit: ExitReport {
-                code: exit_code,
-                reason: exit_reason(exit_code).to_owned(),
-            },
+            exit: ExitReport::for_code(exit_code),
         })
     }
 }
@@ -2027,18 +2024,6 @@ fn transition_order(kind: TransitionKind) -> u8 {
 
 fn truncate_chars(value: &str, maximum: usize) -> String {
     value.chars().take(maximum).collect()
-}
-
-fn exit_reason(code: u8) -> &'static str {
-    match code {
-        0 => "observation completed",
-        1 => "finding met fail-on threshold",
-        2 => "invocation or configuration error",
-        3 => "minimum complete target count was not met",
-        4 => "notification delivery was not confirmed",
-        5 => "state persistence failed",
-        _ => "reserved exit code",
-    }
 }
 
 #[cfg(test)]

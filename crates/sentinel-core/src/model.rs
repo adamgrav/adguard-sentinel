@@ -596,6 +596,25 @@ pub struct ExitReport {
     pub reason: String,
 }
 
+impl ExitReport {
+    /// The report for an exit code: the one mapping from code to reason.
+    pub fn for_code(code: u8) -> Self {
+        let reason = match code {
+            0 => "observation completed",
+            1 => "finding met fail-on threshold",
+            2 => "invocation or configuration error",
+            3 => "minimum complete target count was not met",
+            4 => "notification delivery was not confirmed",
+            5 => "state persistence failed",
+            _ => "reserved exit code",
+        };
+        Self {
+            code,
+            reason: reason.to_owned(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunReport {
@@ -644,7 +663,7 @@ pub struct OutboxMessage {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConditionEvaluation, EvaluationOutcome};
+    use super::{ConditionEvaluation, EvaluationOutcome, ExitReport};
 
     /// A 0.1.0 state database stores each evaluation as serialised JSON and
     /// `report` reads it back, so a 0.1.1 binary meeting 0.1.0 rows must not
@@ -682,6 +701,25 @@ mod tests {
         // History is reported as it was recorded, not retrospectively corrected.
         assert_eq!(evaluation.kind, "required_filter_stale");
         assert_eq!(evaluation.summary, "Resolver A has a stale required filter");
+    }
+
+    #[test]
+    fn every_documented_exit_code_has_a_distinct_reason() {
+        let reasons: Vec<String> = (0..=5)
+            .map(|code| ExitReport::for_code(code).reason)
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                "observation completed",
+                "finding met fail-on threshold",
+                "invocation or configuration error",
+                "minimum complete target count was not met",
+                "notification delivery was not confirmed",
+                "state persistence failed",
+            ]
+        );
+        assert_eq!(ExitReport::for_code(6).reason, "reserved exit code");
     }
 
     /// The new names are what a 0.1.1 report writes, so they must round-trip too.
