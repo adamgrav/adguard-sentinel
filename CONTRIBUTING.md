@@ -12,7 +12,9 @@ read-only AdGuard access, strict external-data handling, independent resolver
 state, private credentials, and no telemetry. The [allowlist](docs/API_ALLOWLIST.md)
 is the entire AdGuard surface. Follow the architecture's panic policy and
 [ADR 0006](docs/decisions/0006-pushover-delivery-ambiguity.md) for notification
-ambiguity. Changing a design decision requires updating its ADR with rationale.
+ambiguity. Persisted state changes only through its owner, as
+[ADR 0014](docs/decisions/0014-persisted-state-has-one-owner.md) requires.
+Changing a design decision requires updating its ADR with rationale.
 
 ## Development
 

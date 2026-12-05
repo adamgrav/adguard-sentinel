@@ -8,6 +8,9 @@ relevant ADRs in `docs/decisions/` before editing.
 - Never add an AdGuard mutation request, a generic arbitrary-endpoint or
   arbitrary-method constructor, query-log retrieval, remediation, or telemetry.
   The allowlist in `docs/API_ALLOWLIST.md` is the complete AdGuard surface.
+- Change persisted state only through its owner in the
+  [state registry](docs/ARCHITECTURE.md#state-ownership). Never add another
+  writer or a second copy of a derived value; ADR 0014 owns the rules.
 - Never weaken strict external-data handling. Missing or invalid required data
   makes an observation incomplete; it must never become a healthy default.
 - Keep credentials, private service data, client and domain activity, live API

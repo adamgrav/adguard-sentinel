@@ -2045,6 +2045,10 @@ fn exit_reason(code: u8) -> &'static str {
 }
 
 #[cfg(test)]
+#[path = "ownership_tests.rs"]
+mod ownership_tests;
+
+#[cfg(test)]
 #[path = "reliability_tests.rs"]
 mod reliability_tests;
 
