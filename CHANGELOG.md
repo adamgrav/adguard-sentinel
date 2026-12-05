@@ -3,11 +3,20 @@
 Notable changes to AdGuard Sentinel. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.6.1 — 2026-12-05
+
+### Upgrade
+
+No configuration, report schema, or SQLite schema changes from 0.6.0. Existing
+v3 state opens without migration.
 
 ### Changed
 
 - Source builds require Rust 1.100.1.
+- The Nix package builds from `nixpkgs-unstable` instead of `nixos-26.05`.
+- Condition latches, notification delivery state, and exit codes each change
+  through one owner ([ADR 0014](docs/decisions/0014-persisted-state-has-one-owner.md)).
+  Their behavior is unchanged.
 
 ### Fixed
 
