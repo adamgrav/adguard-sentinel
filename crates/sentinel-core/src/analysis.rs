@@ -11,8 +11,8 @@ use crate::config::{
 };
 use crate::model::{
     AggregateObservation, AlertDeliveryState, ConditionEvaluation, ConditionLifecycle,
-    ConditionState, ConditionTransition, EvaluationOutcome, OperationalObservation, Severity,
-    TargetReport, TargetSample, TargetStatus, TransitionKind, UpstreamCounter, UpstreamSample,
+    EvaluationOutcome, OperationalObservation, Severity, TargetReport, TargetSample, TargetStatus,
+    UpstreamCounter, UpstreamSample,
 };
 
 #[derive(Clone, Debug)]
@@ -1308,99 +1308,6 @@ pub fn evaluate_aggregate(
     })
 }
 
-pub fn advance_condition(
-    state: &mut ConditionState,
-    evaluation: &mut ConditionEvaluation,
-    observed_at: &str,
-    run_id: &str,
-    suppress_notifications: bool,
-) -> Option<ConditionTransition> {
-    state.kind = evaluation.kind.clone();
-    state.severity = evaluation.severity;
-    if evaluation.outcome == EvaluationOutcome::NotEvaluated {
-        copy_state_to_evaluation(state, evaluation);
-        return None;
-    }
-    state.last_observed_at = Some(observed_at.to_owned());
-    let transition = match evaluation.outcome {
-        EvaluationOutcome::Active => {
-            if state.lifecycle == ConditionLifecycle::Clear {
-                state.episode_id = Some(run_id.to_owned());
-                state.alert_delivery_state = AlertDeliveryState::Never;
-            }
-            state.consecutive_clear = 0;
-            state.consecutive_active = state.consecutive_active.saturating_add(1);
-            if state.first_observed_at.is_none() {
-                state.first_observed_at = Some(observed_at.to_owned());
-            }
-            if state.lifecycle != ConditionLifecycle::Firing
-                && state.consecutive_active >= evaluation.sustain_runs
-            {
-                state.lifecycle = ConditionLifecycle::Firing;
-                state.last_transition_run = Some(run_id.to_owned());
-                state.alert_delivery_state = if suppress_notifications {
-                    AlertDeliveryState::Suppressed
-                } else {
-                    AlertDeliveryState::Pending
-                };
-                Some(ConditionTransition {
-                    condition_id: evaluation.id.clone(),
-                    kind: TransitionKind::Alert,
-                    summary: evaluation.summary.clone(),
-                })
-            } else {
-                if state.lifecycle == ConditionLifecycle::Clear {
-                    state.lifecycle = ConditionLifecycle::Pending;
-                }
-                None
-            }
-        }
-        EvaluationOutcome::Clear => {
-            let was_firing = state.lifecycle == ConditionLifecycle::Firing;
-            state.consecutive_active = 0;
-            state.consecutive_clear = state.consecutive_clear.saturating_add(1);
-            if state.consecutive_clear >= evaluation.recovery_runs {
-                state.lifecycle = ConditionLifecycle::Clear;
-                state.first_observed_at = None;
-                if was_firing
-                    && (state.alert_delivery_state == AlertDeliveryState::Delivered
-                        || (suppress_notifications
-                            && state.alert_delivery_state == AlertDeliveryState::Suppressed))
-                {
-                    state.last_transition_run = Some(run_id.to_owned());
-                    state.alert_delivery_state = if suppress_notifications {
-                        AlertDeliveryState::Suppressed
-                    } else {
-                        AlertDeliveryState::Pending
-                    };
-                    Some(ConditionTransition {
-                        condition_id: evaluation.id.clone(),
-                        kind: TransitionKind::Resolution,
-                        summary: evaluation.summary.clone(),
-                    })
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        }
-        EvaluationOutcome::NotEvaluated => None,
-    };
-    copy_state_to_evaluation(state, evaluation);
-    transition
-}
-
-fn copy_state_to_evaluation(state: &ConditionState, evaluation: &mut ConditionEvaluation) {
-    evaluation.consecutive_active = state.consecutive_active;
-    evaluation.consecutive_clear = state.consecutive_clear;
-    evaluation.lifecycle = state.lifecycle;
-    evaluation.notification_state = state.alert_delivery_state;
-    evaluation
-        .first_observed_at
-        .clone_from(&state.first_observed_at);
-}
-
 fn threshold_evaluation(
     id: String,
     target: &TargetConfig,
@@ -1556,8 +1463,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        advance_condition, combined_readings, evaluate_aggregate, evaluate_target_behavior,
-        local_time_bucket, robust_bounds, window_between,
+        combined_readings, evaluate_aggregate, evaluate_target_behavior, local_time_bucket,
+        robust_bounds, window_between,
     };
     use crate::config::{
         BehavioralBaselineConfig, ConditionProfile, PolicyConfig, RequiredFilter, RequiredRewrite,
@@ -1569,6 +1476,15 @@ mod tests {
         RewriteObservation, Severity, TargetReport, TargetSample, TargetStatus, TransitionKind,
         UpstreamCounter, UpstreamObservation, UpstreamSample,
     };
+
+    fn with_record(
+        state: &ConditionState,
+        edit: impl FnOnce(&mut crate::model::ConditionRecord),
+    ) -> ConditionState {
+        let mut record = state.record().clone();
+        edit(&mut record);
+        ConditionState::restore(record)
+    }
 
     /// Condition identifiers embed this hash and latch state is keyed on the
     /// identifier, so a change here silently resets every latch on every
@@ -1614,44 +1530,30 @@ mod tests {
         };
         let mut state = ConditionState::from_evaluation(&evaluation);
         assert!(
-            advance_condition(
-                &mut state,
-                &mut evaluation,
-                "2026-01-01T00:00:00Z",
-                "1",
-                false
-            )
-            .is_none()
+            state
+                .advance(&mut evaluation, "2026-01-01T00:00:00Z", "1", false)
+                .transition
+                .is_none()
         );
-        let alert = advance_condition(
-            &mut state,
-            &mut evaluation,
-            "2026-01-01T00:05:00Z",
-            "2",
-            false,
-        )
-        .expect("alert");
+        let alert = state
+            .advance(&mut evaluation, "2026-01-01T00:05:00Z", "2", false)
+            .transition
+            .expect("alert");
         assert_eq!(alert.kind, TransitionKind::Alert);
         assert!(
-            advance_condition(
-                &mut state,
-                &mut evaluation,
-                "2026-01-01T00:10:00Z",
-                "3",
-                false
-            )
-            .is_none()
+            state
+                .advance(&mut evaluation, "2026-01-01T00:10:00Z", "3", false)
+                .transition
+                .is_none()
         );
-        state.alert_delivery_state = AlertDeliveryState::Delivered;
+        state = with_record(&state, |record| {
+            record.alert_delivery_state = AlertDeliveryState::Delivered;
+        });
         evaluation.outcome = EvaluationOutcome::Clear;
-        let resolution = advance_condition(
-            &mut state,
-            &mut evaluation,
-            "2026-01-01T00:15:00Z",
-            "4",
-            false,
-        )
-        .expect("resolution");
+        let resolution = state
+            .advance(&mut evaluation, "2026-01-01T00:15:00Z", "4", false)
+            .transition
+            .expect("resolution");
         assert_eq!(resolution.kind, TransitionKind::Resolution);
     }
 
@@ -2427,24 +2329,27 @@ mod tests {
             notification_state: AlertDeliveryState::Never,
             first_observed_at: None,
         };
-        let mut state = ConditionState::from_evaluation(&evaluation);
-        state.lifecycle = ConditionLifecycle::Firing;
-        state.consecutive_active = 4;
-        state.alert_delivery_state = AlertDeliveryState::Delivered;
+        let mut state = with_record(&ConditionState::from_evaluation(&evaluation), |record| {
+            record.lifecycle = ConditionLifecycle::Firing;
+            record.consecutive_active = 4;
+            record.alert_delivery_state = AlertDeliveryState::Delivered;
+        });
         let before = state.clone();
         assert!(
-            advance_condition(
-                &mut state,
-                &mut evaluation,
-                "2026-01-01T00:00:00Z",
-                "run",
-                false,
-            )
-            .is_none()
+            state
+                .advance(&mut evaluation, "2026-01-01T00:00:00Z", "run", false)
+                .transition
+                .is_none()
         );
-        assert_eq!(state.lifecycle, before.lifecycle);
-        assert_eq!(state.consecutive_active, before.consecutive_active);
-        assert_eq!(state.alert_delivery_state, before.alert_delivery_state);
+        assert_eq!(state.record().lifecycle, before.record().lifecycle);
+        assert_eq!(
+            state.record().consecutive_active,
+            before.record().consecutive_active
+        );
+        assert_eq!(
+            state.record().alert_delivery_state,
+            before.record().alert_delivery_state
+        );
     }
 
     /// Latch continuity depends on the condition id and nothing else. Kind,
@@ -2478,28 +2383,22 @@ mod tests {
         // Two active runs to reach the sustain threshold, then delivery, which is
         // what the notification layer records once Pushover confirms.
         assert!(
-            advance_condition(
-                &mut state,
-                &mut evaluation,
-                "2026-01-01T00:00:00Z",
-                "1",
-                false
-            )
-            .is_none()
+            state
+                .advance(&mut evaluation, "2026-01-01T00:00:00Z", "1", false)
+                .transition
+                .is_none()
         );
         assert!(
-            advance_condition(
-                &mut state,
-                &mut evaluation,
-                "2026-01-01T00:05:00Z",
-                "2",
-                false
-            )
-            .is_some()
+            state
+                .advance(&mut evaluation, "2026-01-01T00:05:00Z", "2", false)
+                .transition
+                .is_some()
         );
-        state.alert_delivery_state = AlertDeliveryState::Delivered;
-        assert_eq!(state.lifecycle, ConditionLifecycle::Firing);
-        let started = state.first_observed_at.clone();
+        state = with_record(&state, |record| {
+            record.alert_delivery_state = AlertDeliveryState::Delivered;
+        });
+        assert_eq!(state.record().lifecycle, ConditionLifecycle::Firing);
+        let started = state.record().first_observed_at.clone();
         assert!(started.is_some());
 
         // The same condition, still active, now described differently.
@@ -2507,22 +2406,21 @@ mod tests {
         evaluation.reason = "stale".to_owned();
         evaluation.summary = "Resolver A required filter is stale".to_owned();
 
-        let transition = advance_condition(
-            &mut state,
-            &mut evaluation,
-            "2026-01-01T00:10:00Z",
-            "3",
-            false,
-        );
+        let transition = state
+            .advance(&mut evaluation, "2026-01-01T00:10:00Z", "3", false)
+            .transition;
 
         assert!(transition.is_none(), "renaming must not re-alert");
-        assert_eq!(state.lifecycle, ConditionLifecycle::Firing);
-        assert_eq!(state.alert_delivery_state, AlertDeliveryState::Delivered);
+        assert_eq!(state.record().lifecycle, ConditionLifecycle::Firing);
+        assert_eq!(
+            state.record().alert_delivery_state,
+            AlertDeliveryState::Delivered
+        );
         // The counter continues from where it was rather than restarting at one.
-        assert_eq!(state.consecutive_active, 3);
-        assert_eq!(state.first_observed_at, started);
+        assert_eq!(state.record().consecutive_active, 3);
+        assert_eq!(state.record().first_observed_at, started);
         // The new description is adopted, so state reflects the current release.
-        assert_eq!(state.kind, "required_filter");
+        assert_eq!(state.record().kind, "required_filter");
     }
 
     /// Recorded from a live run before 0.1.1: one condition id reported

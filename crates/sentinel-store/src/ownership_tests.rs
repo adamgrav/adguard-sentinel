@@ -39,16 +39,9 @@ const STATE_WRITERS: &[(&str, Option<&str>, &[&str])] = &[
     ),
 ];
 
-/// In-memory latch fields that only the latch owner may assign.
+/// Latch fields of a report evaluation. `ConditionState`'s own fields are
+/// private to its module, so the compiler guards those.
 const LATCH_FIELDS: &[&str] = &[
-    "state.lifecycle",
-    "state.consecutive_active",
-    "state.consecutive_clear",
-    "state.first_observed_at",
-    "state.last_observed_at",
-    "state.alert_delivery_state",
-    "state.last_transition_run",
-    "state.episode_id",
     "evaluation.lifecycle",
     "evaluation.notification_state",
     "evaluation.consecutive_active",
@@ -56,7 +49,7 @@ const LATCH_FIELDS: &[&str] = &[
     "evaluation.first_observed_at",
 ];
 /// `refresh_evaluation` copies a delivery result into a stored report snapshot.
-const LATCH_FIELD_WRITERS: &[&str] = &["commit_run", "refresh_evaluation"];
+const LATCH_FIELD_WRITERS: &[&str] = &["refresh_evaluation"];
 
 /// Non-test functions of `store.rs`, each with its whitespace-collapsed body.
 fn functions() -> BTreeMap<String, String> {
@@ -213,7 +206,7 @@ fn only_the_listed_functions_assign_latch_fields() {
     assert_eq!(
         writers,
         LATCH_FIELD_WRITERS.iter().copied().collect::<BTreeSet<_>>(),
-        "only advance_condition decides latch fields; see ADR 0014",
+        "only ConditionState::advance decides latch fields; see ADR 0014",
     );
 }
 
