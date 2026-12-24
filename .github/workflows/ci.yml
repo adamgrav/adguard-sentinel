@@ -40,8 +40,6 @@ jobs:
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           enable_kvm: false
-          install_sha256: 34e0ef63ec1f3e552e15069660afd9a0a23f69009e340c33067595252888286c
-          install_url: https://releases.nixos.org/nix/nix-2.35.1/install
           set_as_trusted_user: false
 
       # Restores the Nix store saved for these build inputs. After a miss on
