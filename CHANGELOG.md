@@ -3,6 +3,13 @@
 Notable changes to AdGuard Sentinel. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Security
+
+- Update `serde_json` to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650, and
+  RUSTSEC-2026-0659, and replace the yanked `serde` 1.0.229 with 1.0.230.
+
 ## 0.6.1 — 2026-12-05
 
 ### Upgrade
